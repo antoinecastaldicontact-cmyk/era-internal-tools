@@ -9,6 +9,8 @@
 //   POST chunk              raw bytes (<= 4 MB), headers X-Upload-Token / X-Chunk-Start / X-Total-Size.
 //   POST artwork&t=…        { contentType, filename, base64 } — artwork preview in Airtable (reduced JPEG).
 //   POST submit&t=…         { data } — final release: validate, write Airtable, archive, notify.
+//   GET  correction&r=rec…  Airtable automation: mails ERA's Correction Note + the form link to the
+//                           rightholders when Pipeline = « Correction demandée ».
 //   GET  contract&r=rec…    Airtable automation: contract draft when Pipeline = « QC validé » and
 //                           Draft Contrat Link is empty. Writes the link into Airtable, never returns terms.
 //
@@ -220,7 +222,7 @@ async function syncVersions(track, data, fields) {
 
 // Next steps sent to the rightholders with the recap. Edit here when the process changes.
 const NEXT_STEPS = [
-  'ERA checks every element: audio, artwork, metadata, credits and splits. If something needs changing, the same form link reopens with a note.',
+  'ERA checks every element: audio, artwork, metadata, credits and splits. If something needs changing, you receive an email with ERA\'s note and the form reopens at the same link.',
   'ERA prepares the contract and sends it to the rightholders for signature.',
   'Once signed, ERA delivers the release to the streaming platforms for the release date and plans the launch with the artist.',
 ];
@@ -254,6 +256,7 @@ async function config(req, res) {
   const photosOnFile = mains.some(a => (a.fields?.[F.artist.photos] || []).length > 0 || (a.fields?.[F.artist.presskit] || []).length > 0);
   let data = null;
   try { data = f[F.track.formData] ? JSON.parse(f[F.track.formData]) : null; } catch { data = null; }
+  if (data) delete data._notified;
   const type = String(f[F.track.releaseType] || '').trim();
   return res.status(200).json({
     productName: clean(f[F.track.name], 200),
@@ -279,19 +282,31 @@ async function save(req, res) {
   if (isLocked(track)) throw new HttpError(409, 'This release has been submitted. ERA will reopen it if something needs changing.');
   const b = await readJson(req);
   const data = clampData(b.data);
+  delete data._notified;   // server-owned: who already got the « in progress » note
   const progress = Math.max(0, Math.min(100, Number(b.progress) || 0));
+  // « Save draft » pressed by the artist (not the autosave): each rightholder gets a short note,
+  // once per release (a second click never mails the same person again).
+  let notified = notifiedEmails(track);
+  let mailed = 0;
+  if (b.manual === true) {
+    try { const r = await draftMails(track, data, notified); mailed = r.sent; notified = r.notified; }
+    catch (e) { console.error('[release save] draft mails', e.message); }
+  }
   const fields = {
-    [F.track.formData]: JSON.stringify(data),
+    [F.track.formData]: JSON.stringify({ ...data, _notified: notified }),
     [F.track.formProgress]: progress / 100,
     [F.track.formLastSaved]: nowIso(),
   };
   const st = track.fields?.[F.track.pipeline];
   if (!st || st === PIPELINE.toSend || st === PIPELINE.sent) fields[F.track.pipeline] = PIPELINE.draft;
   await update(T.tracks, track.id, fields);
-  // « Save draft » pressed by the artist (not the autosave): each rightholder gets a short note.
-  let mailed = 0;
-  if (b.manual === true) { try { mailed = await draftMails(track, data); } catch (e) { console.error('[release save] draft mails', e.message); } }
   return res.status(200).json({ ok: true, savedAt: fields[F.track.formLastSaved], mailed });
+}
+
+// Emails already sent the « release form in progress » note, kept inside Form Data (JSON).
+function notifiedEmails(track) {
+  try { const d = JSON.parse(track.fields?.[F.track.formData] || '{}'); return Array.isArray(d._notified) ? d._notified.filter(isEmail) : []; }
+  catch { return []; }
 }
 
 // Rightholders of the master split with an email: typed in the form, else the one ERA has on file.
@@ -317,21 +332,23 @@ async function rightholderContacts(data) {
 
 const releaseTitle = (track, data) => clean(data.release?.title, 150) || clean(track.fields?.[F.track.name], 150);
 
-async function draftMails(track, data) {
+async function draftMails(track, data, already = []) {
   const title = releaseTitle(track, data);
   const artists = (data.release?.mainArtists || []).map(a => clean(a.name, 100)).filter(Boolean).join(', ');
-  let n = 0;
+  const notified = [...already];
+  let sent = 0;
   for (const c of (await rightholderContacts(data)).slice(0, 10)) {
+    if (notified.includes(c.email)) continue;
     const text = [
       `Hi${c.name ? ' ' + c.name.split(' ')[0] : ''},`, '',
       `The release form for « ${title} »${artists ? ` (${artists})` : ''} is being completed with ERA Music, and you are named in it as a rightholder${c.share ? `: ${c.share}% of the artist side of the master` : ''}.`, '',
       'Nothing to do for now. When the form is submitted, everyone named in it receives the full recap and the next steps in one email thread.',
       'If something looks wrong, reply to this email.', '', 'ERA Music',
     ].join('\n');
-    const sent = await sendMail({ to: [c.email], subject: `${title} · release form in progress`, text });
-    if (sent.ok) n++;
+    const r = await sendMail({ to: [c.email], subject: `${title} · release form in progress`, text });
+    if (r.ok) { sent++; notified.push(c.email); }
   }
-  return n;
+  return { sent, notified };
 }
 
 async function search(req, res) {
@@ -650,7 +667,7 @@ async function submit(req, res) {
     [F.track.rightholders]: ids((data.rightholders || []).map(x => x.key)),
     [F.track.splitMaster]: splitLines(data.rightholders || []),
     [F.track.splitEdition]: data.publishing?.applicable === 'yes' ? splitLines(pubRows) : 'Publishing Not Applicable',
-    [F.track.formData]: JSON.stringify(data),
+    [F.track.formData]: JSON.stringify({ ...data, _notified: notifiedEmails(track) }),
     [F.track.formProgress]: 1,
     [F.track.formLastSaved]: stamp,
     [F.track.formSubmittedAt]: stamp,
@@ -817,6 +834,44 @@ async function contract(req, res) {
   return page('Contract draft created. The link is in « Draft Contrat Link » in Airtable.');
 }
 
+// Correction requested at QC (called by the Airtable automation « Correction demandée »): the
+// rightholders get ERA's note and the form link, which reopens with the note on top. Sent only when
+// Pipeline = « Correction demandée » and Correction Note is filled. Never returns the link.
+async function correction(req, res) {
+  const r = String(req.query.r || '');
+  const page = (msg) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return res.status(200).send(`<!doctype html><meta charset="utf-8"><title>ERA</title><body style="font:15px system-ui;background:#050507;color:#e8e8f0;padding:40px">${msg}</body>`);
+  };
+  if (!REC.test(r)) return page('Nothing to do.');
+  let track;
+  try { track = await get(T.tracks, r); } catch { return page('Nothing to do.'); }
+  const f = track.fields || {};
+  if (f[F.track.pipeline] !== PIPELINE.correction) return page('Nothing to do: Pipeline is not « Correction demandée ».');
+  const note = String(f[F.track.correctionNote] || '').trim();
+  const link = String(f[F.track.formLink] || '');
+  if (!note) return page('Nothing sent: Correction Note is empty.');
+  if (!link) return page('Nothing sent: Form Link is empty.');
+  let data = {};
+  try { data = JSON.parse(f[F.track.formData] || '{}'); } catch { /* no draft */ }
+  const to = (await rightholderContacts(data)).map(c => c.email).slice(0, 10);
+  const stamp = parisStamp();
+  const flag = (line) => update(T.tracks, r, { [F.track.qcFlags]: `${String(f[F.track.qcFlags] || '').trim()}\n${line}`.trim() }).catch(() => {});
+  if (!to.length) { await flag(`⚠ Correction (${stamp}) : aucun email d'ayant droit dans le formulaire, mail non envoyé. Envoie le lien à la main.`); return page('Nothing sent: no rightholder email.'); }
+  const title = releaseTitle(track, data);
+  const text = [
+    'Hi,', '',
+    `ERA has reviewed the release form for « ${title} » and needs a few changes before preparing the contract:`, '',
+    note, '',
+    `The form is open again at the same link: ${link}`,
+    'Change what is listed above and press Submit again. Everything else you entered is kept.', '',
+    'Reply to this email for any question: everyone named in the release is in the thread.', '', 'ERA Music',
+  ].join('\n');
+  const sent = await sendMail({ to, subject: `${title} · changes requested`, text });
+  await flag(sent.ok ? `• Correction envoyée aux ayants droits (${stamp}) : ${to.join(', ')}` : `⚠ Correction (${stamp}) : mail non envoyé (${clean(sent.error, 200)}). Envoie le lien à la main.`);
+  return page(sent.ok ? `Correction sent to ${to.length} rightholder(s).` : 'Mail not sent: see QC Flags.');
+}
+
 // ---------- router ----------
 
 // Status only, no data: is Airtable reachable, can the server write to Drive (Apps Script token,
@@ -848,6 +903,7 @@ const ROUTES = {
   chunk: ['POST', chunk],
   submit: ['POST', submit],
   contract: ['GET', contract],
+  correction: ['GET', correction],
 };
 
 export default async function handler(req, res) {
