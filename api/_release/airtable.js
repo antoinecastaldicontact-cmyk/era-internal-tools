@@ -35,7 +35,9 @@ export const F = {
     splitEdition: 'fldRkmWdytHrtNMVE',    // Split édition « Name - X% » lines
     artistPitch: 'fldFLnwUtdTlklVGj',
     lyrics: 'fldJ9PyXmyKnHqTLO',
-    isrc: 'fldK3p6heSKOEUxgs',
+    isrc: 'fldK3p6heSKOEUxgs',            // ISRC that counts (delivered). Assigned once, never changed.
+    isrcSource: 'fldRXuZd7KgumRs38',      // « Formule non vérifiée » = assigned by ERA, not yet seen in a statement
+    autoNumber: 'flduQszY3wUM6aSM1',      // ISRC designation: unique, never reused
     pipeline: 'fldIEkg4oFR8oTVpo',
     formLink: 'fldxnCsLe4J33acrR',
     formProgress: 'fld8MKAS687mNwniO',
@@ -91,7 +93,16 @@ export const FN = {
   artistName: '{Brand Name}',
   personName: '{Real Name or Payee Name}',
   personEmail: '{Email - Contact}',
+  isrc: '{ISRC}',
+  trackName: '{Product Name}',
 };
+
+// Base « ERA Reporting & Royalties »: ISRCs seen in distributor statements, per project.
+export const ROYALTIES = { base: 'appBvSWFIA6P36nXu', projects: 'tblEhWQUHJG1s382P', isrcs: 'fld836aRRfZmEqGIT', isrcsName: '{ISRCs / Catalog Numbers}' };
+
+// ERA's ISRC registrant code at the SCPP (prefix FX-R83).
+export const ISRC_PREFIX = 'FXR83';
+export const ISRC_ASSIGNED = 'Formule non vérifiée';
 
 export const PIPELINE = {
   toSend: 'Lien à envoyer',
@@ -113,8 +124,8 @@ function token() {
   return t;
 }
 
-async function call(method, path, body) {
-  const r = await fetch(`https://api.airtable.com/v0/${BASE_ID}/${path}`, {
+async function call(method, path, body, base = BASE_ID) {
+  const r = await fetch(`https://api.airtable.com/v0/${base}/${path}`, {
     method,
     headers: { Authorization: `Bearer ${token()}`, 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
@@ -137,6 +148,21 @@ export async function find(table, formula, { maxRecords = 10, fields } = {}) {
   if (fields) fields.forEach(f => params.append('fields[]', f));
   const d = await call('GET', `${table}?${params}`);
   return d.records || [];
+}
+
+// Every matching record (paginated), optionally in another base the token can read.
+export async function findAll(table, formula, { fields, base = BASE_ID, limit = 2000 } = {}) {
+  const out = [];
+  let offset = '';
+  do {
+    const params = new URLSearchParams({ filterByFormula: formula, pageSize: '100', returnFieldsByFieldId: 'true' });
+    if (fields) fields.forEach(f => params.append('fields[]', f));
+    if (offset) params.set('offset', offset);
+    const d = await call('GET', `${table}?${params}`, undefined, base);
+    out.push(...(d.records || []));
+    offset = d.offset || '';
+  } while (offset && out.length < limit);
+  return out;
 }
 
 export async function get(table, id) {
