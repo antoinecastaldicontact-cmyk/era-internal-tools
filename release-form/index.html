@@ -470,7 +470,7 @@ function renderHero() {
   const html = `<div class="hero-main">
       <div class="cover ${art ? '' : 'ph'}">${art ? `<img src="${esc(art)}" alt="Artwork">` : '<span>Artwork</span>'}</div>
       <div class="hero-txt"><div class="eyebrow">${esc(status)}</div><h1>${esc(title)}</h1>
-        <div class="meta-line"><span>${esc(artists)}</span>${S.cfg.releaseDate ? `<span>Release ${esc(fmtDate(S.cfg.releaseDate))}</span>` : ''}${r.type === 'EP' && r.epTitle ? `<span>EP · ${esc(r.epTitle)}</span>` : ''}</div></div></div>`;
+        <div class="meta-line"><span>${esc(artists)}</span>${S.cfg.releaseDate ? `<span>Release ${esc(fmtDate(S.cfg.releaseDate))}</span>` : ''}${S.cfg.isrc ? `<span>ISRC ${esc(S.cfg.isrc)}</span>` : ''}${r.type === 'EP' && r.epTitle ? `<span>EP · ${esc(r.epTitle)}</span>` : ''}</div></div></div>`;
   const hc = $('#heroContent');
   if (hc.dataset.html !== html) { hc.dataset.html = html; hc.innerHTML = html; }
 }
@@ -1083,11 +1083,11 @@ async function save(manual) {
   S.saving = true;
   $('#saveState').textContent = 'Saving…';
   try {
-    const out = await postJson(api('save'), { data: S.data, progress: V().progress });
+    const out = await postJson(api('save'), { data: S.data, progress: V().progress, manual: Boolean(manual) });
     S.savedAt = out.savedAt; S.dirty = false;
     $('#saveState').textContent = `Draft saved · ${hhmm(out.savedAt)}`;
     $('#saveState').className = 'save-state ok';
-    if (manual) toast(`Draft saved · ${hhmm(out.savedAt)}. Same link, any time.`);
+    if (manual) toast(`Draft saved · ${hhmm(out.savedAt)}. Same link, any time.${out.mailed ? ` Your rightholders were notified (${out.mailed}).` : ''}`);
   } catch (e) {
     $('#saveState').textContent = 'Not saved, retrying…';
     $('#saveState').className = 'save-state err';

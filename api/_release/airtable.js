@@ -30,7 +30,6 @@ export const F = {
     lyricistsText: 'fldvC7Aqu8o0WFZQj',   // Crédits · paroliers
     producersText: 'fldGsJzURjqO3N48V',   // Crédits · producteurs (read by Make II.3 / III.1)
     extraMeta: 'fldKiWDYk3UtujYZQ',       // Extra Metadatas?
-    gdriveFolderId: 'fldeaVb0jBndSdepb',
     splitMaster: 'fldg5qRymMUP9NulO',     // Split master « Name - X% » lines
     splitEdition: 'fldRkmWdytHrtNMVE',    // Split édition « Name - X% » lines
     artistPitch: 'fldFLnwUtdTlklVGj',

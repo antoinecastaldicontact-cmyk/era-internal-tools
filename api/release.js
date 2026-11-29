@@ -197,7 +197,6 @@ async function syncVersions(track, data, fields) {
     for (const k of VERSION_SHARED) if (F.track[k] in fields) shared[F.track[k]] = fields[F.track[k]];
     shared[F.track.releaseDate] = track.fields?.[F.track.releaseDate] || null;
     shared[F.track.driveFolder] = track.fields?.[F.track.driveFolder] || null;
-    shared[F.track.gdriveFolderId] = track.fields?.[F.track.gdriveFolderId] || null;
     const art = (track.fields?.[F.track.artwork] || []).filter(a => a.url).map(a => ({ url: a.url, filename: a.filename }));
     const existing = await find(T.tracks, `${FN.trackName} = ${q(name)}`, { maxRecords: 1, fields: [F.track.name] });
     let id, verb;
@@ -217,6 +216,13 @@ async function syncVersions(track, data, fields) {
   }
   return lines;
 }
+
+// Next steps sent to the rightholders with the recap. Edit here when the process changes.
+const NEXT_STEPS = [
+  'ERA checks every element: audio, artwork, metadata, credits and splits. If something needs changing, the same form link reopens with a note.',
+  'ERA prepares the contract and sends it to the rightholders for signature.',
+  'Once signed, ERA delivers the release to the streaming platforms for the release date and plans the launch with the artist.',
+];
 
 // ---------- actions ----------
 
@@ -281,7 +287,50 @@ async function save(req, res) {
   const st = track.fields?.[F.track.pipeline];
   if (!st || st === PIPELINE.toSend || st === PIPELINE.sent) fields[F.track.pipeline] = PIPELINE.draft;
   await update(T.tracks, track.id, fields);
-  return res.status(200).json({ ok: true, savedAt: fields[F.track.formLastSaved] });
+  // « Save draft » pressed by the artist (not the autosave): each rightholder gets a short note.
+  let mailed = 0;
+  if (b.manual === true) { try { mailed = await draftMails(track, data); } catch (e) { console.error('[release save] draft mails', e.message); } }
+  return res.status(200).json({ ok: true, savedAt: fields[F.track.formLastSaved], mailed });
+}
+
+// Rightholders of the master split with an email: typed in the form, else the one ERA has on file.
+async function rightholderContacts(data) {
+  const people = data.people || {};
+  const out = new Map();
+  for (const row of data.rightholders || []) {
+    const p = people[row.key];
+    if (!p) continue;
+    let email = clean(p.email, 200).toLowerCase();
+    let name = personName(p);
+    if (p.id && (!isEmail(email) || !name)) {
+      try {
+        const r = await get(T.people, p.id);
+        if (!isEmail(email)) email = clean(r.fields?.[F.person.email], 200).toLowerCase();
+        name = name || clean(r.fields?.[F.person.name], 150);
+      } catch { /* record gone */ }
+    }
+    if (isEmail(email) && !out.has(email)) out.set(email, { email, name, share: Number(row.share) || 0 });
+  }
+  return [...out.values()];
+}
+
+const releaseTitle = (track, data) => clean(data.release?.title, 150) || clean(track.fields?.[F.track.name], 150);
+
+async function draftMails(track, data) {
+  const title = releaseTitle(track, data);
+  const artists = (data.release?.mainArtists || []).map(a => clean(a.name, 100)).filter(Boolean).join(', ');
+  let n = 0;
+  for (const c of (await rightholderContacts(data)).slice(0, 10)) {
+    const text = [
+      `Hi${c.name ? ' ' + c.name.split(' ')[0] : ''},`, '',
+      `The release form for « ${title} »${artists ? ` (${artists})` : ''} is being completed with ERA Music, and you are named in it as a rightholder${c.share ? `: ${c.share}% of the artist side of the master` : ''}.`, '',
+      'Nothing to do for now. When the form is submitted, everyone named in it receives the full recap and the next steps in one email thread.',
+      'If something looks wrong, reply to this email.', '', 'ERA Music',
+    ].join('\n');
+    const sent = await sendMail({ to: [c.email], subject: `${title} · release form in progress`, text });
+    if (sent.ok) n++;
+  }
+  return n;
 }
 
 async function search(req, res) {
@@ -304,9 +353,12 @@ async function search(req, res) {
   throw new HttpError(400, 'Unknown search.');
 }
 
+// The folder ID is read from the Drive Folder link: no separate ID field.
+const folderIdFromUrl = (u) => (String(u || '').match(/folders\/([A-Za-z0-9_-]{10,})/) || String(u || '').match(/^([A-Za-z0-9_-]{25,})$/) || [])[1] || null;
+
 async function trackFolder(track) {
   const f = track.fields || {};
-  const id = f[F.track.gdriveFolderId];
+  const id = folderIdFromUrl(f[F.track.driveFolder]);
   if (id) {
     try {
       const info = await folderInfo(id);
@@ -321,7 +373,7 @@ async function trackFolder(track) {
   const yearFolder = await ensureFolder(`${year} - ERA Music`, await rootFolderId());
   const name = (clean(f[F.track.name], 150) || track.id).replace(/[\\/]/g, '-');
   const folder = await ensureFolder(name, yearFolder.id);
-  await update(T.tracks, track.id, { [F.track.gdriveFolderId]: folder.id, [F.track.driveFolder]: folder.webViewLink });
+  await update(T.tracks, track.id, { [F.track.driveFolder]: folder.webViewLink });
   return { id: folder.id, url: folder.webViewLink };
 }
 
@@ -650,23 +702,51 @@ async function submit(req, res) {
 
   const productName = clean(track.fields?.[F.track.name], 150);
   const title = clean(r.title, 150) || productName;
-  if (recipients.length) {
-    const body = ['Hi,', '', `ERA received the release form for ${title}.`, ''];
-    if (folderUrl && shared.length) {
-      body.push(`Your release folder: ${folderUrl}`, 'You have edit access. Add photos or content for this release there at any time: everything for the release stays in this one folder.', '');
-    }
-    body.push('Next: ERA checks every element. If something needs changing, the same form link reopens with a note.', '', 'ERA Music');
-    const sent = await sendMail({ to: recipients, subject: `ERA Music · ${title} received`, text: body.join('\n') });
-    if (!sent.ok) warnings.push('mail artiste: ' + sent.error);
+
+  // One email thread with every rightholder: what ERA received, then the next steps. Sent from ERA's
+  // address, so replies land with ERA and everyone stays in the loop.
+  const loopTo = [...new Set([...holders.map(h => clean(h.email, 200).toLowerCase()), ...recipients].filter(isEmail))].slice(0, 10);
+  if (loopTo.length) {
+    const mk = (list) => (list || []).length ? list.join(', ') : '—';
+    const fileList = (data.files || []).filter(f => f.status === 'done');
+    const count = (k) => fileList.filter(f => f.kind === k).length;
+    const isrcNow = track.fields?.[F.track.isrc];
+    const recap = [
+      'Hi all,', '',
+      `ERA Music received the release form for « ${title} ». Here is what was sent.`, '',
+      'RELEASE',
+      `• Title: ${title}${clean(r.version, 80) ? ` (${clean(r.version, 80)})` : ''}`,
+      `• Artists: ${mk((r.mainArtists || []).map(a => clean(a.name, 100)))}${(r.featuredArtists || []).length ? ` · featuring ${mk(r.featuredArtists.map(a => clean(a.name, 100)))}` : ''}`,
+      `• Release date: ${track.fields?.[F.track.releaseDate] || '—'}${r.type === 'EP' ? ` · EP « ${clean(r.epTitle, 150)} »` : ''}`,
+      isrcNow ? `• ISRC: ${isrcNow}` : null,
+      `• Genre: ${clean(r.genre, 60) || '—'} · Language: ${clean(r.language, 60) || '—'}${r.explicit === 'yes' ? ' · Explicit' : ''}`,
+      '', 'FILES',
+      `• Master WAV: ${count('master') ? 'received' : 'missing'}${count('version') ? ` · other versions: ${fileList.filter(f => f.kind === 'version').map(f => clean(f.label || f.name, 80)).join(', ')}` : ''}`,
+      `• Artwork: ${count('artwork') ? 'received' : 'missing'} · photos and videos: ${count('photo') + count('promo')}`,
+      folderUrl && shared.length ? `• Release folder: ${folderUrl} (edit access: ${shared.join(', ')})` : null,
+      '', 'CREDITS',
+      `• Composers: ${mk(names(c.composers))}`,
+      isInstrumental(data) ? null : `• Lyricists: ${mk(names(c.lyricists))}`,
+      `• Producers: ${mk(names(c.producers))}`,
+      clean(c.mix, 150) ? `• Mix: ${clean(c.mix, 150)}` : null,
+      '', 'RIGHTHOLDERS · MASTER (artist side, 100%)',
+      ...(data.rightholders || []).map(x => `• ${resolved[x.key]?.name || personName(people[x.key])}: ${Number(x.share)}%`),
+      '', 'PUBLISHING',
+      ...(pubRows.length ? pubRows.map(x => `• ${resolved[x.key]?.name || personName(people[x.key])}: ${Number(x.share)}%`) : ['• Not applicable']),
+      '', 'NEXT STEPS',
+      ...NEXT_STEPS.map((x, i) => `${i + 1}. ${x}`),
+      '', 'Reply to this email for anything about this release: everyone named above is in the thread.', '', 'ERA Music',
+    ].filter(x => x !== null).join('\n');
+    const sent = await sendMail({ to: loopTo, subject: `${title} · release form received`, text: recap });
+    if (!sent.ok) warnings.push('mail récap ayants droits: ' + sent.error);
   } else {
-    warnings.push('aucun email ayant droit : pas de mail artiste ni de partage Drive');
+    warnings.push('aucun email ayant droit : pas de mail récap ni de partage Drive');
   }
-  if (recipients.length) await update(T.tracks, track.id, { [F.track.formContactEmail]: recipients[0] }).catch(() => {});
 
   const to = (process.env.RELEASE_NOTIFY_EMAILS || 'acastaldi@eramusic.io').split(/[\s,;]+/).filter(isEmail);
   const lines = [
     `Formulaire de release envoyé : ${productName}`,
-    `Mail artiste : ${recipients.join(', ') || '—'}`,
+    `Mail récap (fil ayants droits) : ${[...new Set([...holders.map(h => clean(h.email, 200).toLowerCase()), ...recipients].filter(isEmail))].slice(0, 10).join(', ') || '—'}`,
     `Accès Drive en écriture : ${shared.join(', ') || '—'}`,
     `Airtable : ${recordUrl(T.tracks, track.id)}`,
     folderUrl ? `Drive : ${folderUrl}` : '',
