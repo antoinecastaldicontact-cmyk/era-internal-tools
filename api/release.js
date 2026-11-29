@@ -467,8 +467,9 @@ async function submit(req, res) {
   const people = data.people || {};
   const c = data.credits || {};
   const pubRows = data.publishing?.applicable === 'yes' ? (data.publishing.rows || []) : [];
-  const keys = [...new Set([...(c.composers || []), ...(c.lyricists || []), ...(c.producers || []),
-    ...(data.rightholders || []).map(x => x.key), ...pubRows.map(x => x.key)])].filter(k => people[k]);
+  // Only master rightholders become Ayants Droits records (contract, payments). Credits and the
+  // publishing split are written as names: an author credited without a share gets no record.
+  const keys = [...new Set((data.rightholders || []).map(x => x.key))].filter(k => people[k]);
   const resolved = {};
   for (const k of keys) resolved[k] = await resolvePerson(people[k], track, log, owned.ids);   // sequential: dedup by email between rows
 
@@ -499,17 +500,14 @@ async function submit(req, res) {
     [F.track.mastering]: masteringOk ? c.mastering : null,
     [F.track.mixEngineer]: clean(c.mix, 150),
     [F.track.extraMeta]: extra,
-    [F.track.composers]: ids(c.composers),
-    [F.track.lyricists]: isInstrumental(data) ? [] : ids(c.lyricists),
-    [F.track.producers]: ids(c.producers),
     [F.track.composersText]: names(c.composers).join('; '),
+    [F.track.lyricistsText]: isInstrumental(data) ? '' : names(c.lyricists).join('; '),
     [F.track.producersText]: names(c.producers).join('; '),
     [F.track.mainArtist]: mainArtistIds,
     [F.track.secondaryArtist]: featIds,
     [F.track.rightholders]: ids((data.rightholders || []).map(x => x.key)),
     [F.track.splitMaster]: splitLines(data.rightholders || []),
     [F.track.splitEdition]: data.publishing?.applicable === 'yes' ? splitLines(pubRows) : 'Publishing Not Applicable',
-    [F.track.promoLinks]: clean(data.promoLinks, 5000),
     [F.track.formData]: JSON.stringify(data),
     [F.track.formProgress]: 1,
     [F.track.formLastSaved]: stamp,

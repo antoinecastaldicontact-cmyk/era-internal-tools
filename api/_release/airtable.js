@@ -21,15 +21,18 @@ export const F = {
     releaseType: 'fldUfmcRPezLosnDn',     // « Single » (trailing space in Airtable) / « EP »
     mainArtist: 'fldGJ75xJJjMTOK2E',
     secondaryArtist: 'fldsCI3jj2if22ZK7',
-    rightholders: 'fld2O8FZZQZ1iEZlg',    // A - Ayants Droits
+    rightholders: 'fld2O8FZZQZ1iEZlg',    // Ayants droits: master rightholders only (contract, payees)
     artwork: 'fld6V7ZpEq2EM7n39',         // B - Attachements (Artwork First)
     mastering: 'fldtiqnBUJ7bXV1Bj',
-    composersText: 'fldu01P52G2e61QwV',   // Composers (;) — legacy text, kept in sync
-    producersText: 'fldGsJzURjqO3N48V',   // Producers — legacy text
+    // Credits are names as shown on DSPs, everyone included (external authors too). Text only:
+    // a credit is not a rightholder and never creates an Ayants Droits record.
+    composersText: 'fldu01P52G2e61QwV',   // Crédits · compositeurs (read by Make II.3 / III.1)
+    lyricistsText: 'fldvC7Aqu8o0WFZQj',   // Crédits · paroliers
+    producersText: 'fldGsJzURjqO3N48V',   // Crédits · producteurs (read by Make II.3 / III.1)
     extraMeta: 'fldKiWDYk3UtujYZQ',       // Extra Metadatas?
     gdriveFolderId: 'fldeaVb0jBndSdepb',
-    splitMaster: 'fldg5qRymMUP9NulO',     // Split Sheet (Master) Artist — legacy text
-    splitEdition: 'fldRkmWdytHrtNMVE',    // C - Split Sheet (Edition) - One Line — legacy text
+    splitMaster: 'fldg5qRymMUP9NulO',     // Split master « Name - X% » lines
+    splitEdition: 'fldRkmWdytHrtNMVE',    // Split édition « Name - X% » lines
     artistPitch: 'fldFLnwUtdTlklVGj',
     lyrics: 'fldJ9PyXmyKnHqTLO',
     isrc: 'fldK3p6heSKOEUxgs',
@@ -50,11 +53,8 @@ export const F = {
     key: 'fldBvJHhIpKEYqPMg',
     previewStart: 'fldsCHFPRi0iQjk09',
     driveFolder: 'fldX2tSCyPWLh50xz',
-    composers: 'fldlYD7QDzUd8qp5e',
-    lyricists: 'fldzPqUNqPCvDlfcG',
-    producers: 'fldyy61HzunmgzJks',
     mixEngineer: 'fld6RtlapvLbkc4Gy',
-    promoLinks: 'fld9Qf264WkDzzBVW',
+    // Never write the « zz · » fields (Credits - … links, Promo Links): they are being deleted.
   },
   artist: {
     name: 'fldL2cFC2wBD0y3R6',            // Brand Name

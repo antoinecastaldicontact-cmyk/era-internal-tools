@@ -597,7 +597,7 @@ const RENDER = {
 
   credits() {
     const c = S.data.credits;
-    return `<h2>Credits</h2><p class="lead">Everyone who wrote or made the track, as they should appear on streaming platforms. Pick people already in ERA's base, or add them by full name.</p>
+    return `<h2>Credits</h2><p class="lead">Everyone who wrote or made the track, as they should appear on streaming platforms, original authors of a cover included. Names only: nobody is asked for contact details here. Who shares the royalties comes at the next step.</p>
       <div class="card">
         ${roleBlock('composers', 'Composers', 'Who wrote the music.', true)}
         ${isInstrumental(S.data) ? '' : roleBlock('lyricists', 'Lyricists', 'Who wrote the lyrics.', true)}
