@@ -35,7 +35,6 @@ export const F = {
     artistPitch: 'fldFLnwUtdTlklVGj',
     lyrics: 'fldJ9PyXmyKnHqTLO',
     isrc: 'fldK3p6heSKOEUxgs',            // ISRC that counts (delivered). Assigned once, never changed.
-    isrcSource: 'fldRXuZd7KgumRs38',      // « Formule non vérifiée » = assigned by ERA, not yet seen in a statement
     autoNumber: 'flduQszY3wUM6aSM1',      // ISRC designation: unique, never reused
     pipeline: 'fldIEkg4oFR8oTVpo',
     formLink: 'fldxnCsLe4J33acrR',
@@ -54,6 +53,14 @@ export const F = {
     previewStart: 'fldsCHFPRi0iQjk09',
     driveFolder: 'fldX2tSCyPWLh50xz',
     mixEngineer: 'fld6RtlapvLbkc4Gy',
+    // Deal terms filled by ERA at QC, read by the contract draft (action « contract »).
+    masterCut: 'fldRXqXIHgK3yc3yg',        // Master Cut Label (percent, 0.5 = 50 %)
+    option: 'fldoLPm53fnYwrM6o',           // Option ? (Oui / Non)
+    advance: 'fldyKTNbsxcS8eGPB',          // Advance (Yes / No)
+    advanceAmount: 'fldBozePQzYaT8JCW',
+    fixFee: 'fld5YGWWxkePhCOf9',           // Fix Fee (Yes / No)
+    fixFeeAmount: 'fldx0grJyszOlMLbW',
+    draftContract: 'fldensc4H1nrie6Bn',    // Draft Contrat Link
     // Never write the « zz · » fields (Credits - … links, Promo Links): they are being deleted.
   },
   artist: {
@@ -100,7 +107,6 @@ export const ROYALTIES = { base: 'appBvSWFIA6P36nXu', projects: 'tblEhWQUHJG1s38
 
 // ERA's ISRC registrant code at the SCPP (prefix FX-R83).
 export const ISRC_PREFIX = 'FXR83';
-export const ISRC_ASSIGNED = 'Formule non vérifiée';
 
 export const PIPELINE = {
   toSend: 'Lien à envoyer',

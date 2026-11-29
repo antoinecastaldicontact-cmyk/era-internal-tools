@@ -200,3 +200,14 @@ export async function sendMail({ to, subject, text, html, replyTo }) {
     return { ok: false, error: e.message };
   }
 }
+
+// Contract draft: the Apps Script copies the Google Doc template into the folder and replaces the
+// {{Tag}} placeholders (Docs API replaceAllText, same rendering as the old Make module).
+export async function createContract({ templateId, folderId, name, tags }) {
+  if (!scriptMode()) throw new Error('RELEASE_APPS_SCRIPT_URL / SECRET missing: contract not generated.');
+  const d = await scriptCall({ action: 'contract', templateId, folderId, name, tags });
+  if (d.url) return { id: d.id, url: d.url };
+  if (d.token) throw new Error("Apps Script pas à jour : colle la nouvelle version de Code.gs + appsscript.json, lance setup() puis déploie une nouvelle version.");
+  throw new Error(`[Apps Script] ${d.error || 'contract not generated'}`);
+}
+
