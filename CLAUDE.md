@@ -4,7 +4,7 @@ Internal tools of ERA Music. Vanilla HTML/CSS/JS, no build step, Vercel serverle
 
 ## Design guideline (UI/UX)
 
-Pages artists or partners see (the royalty statement under `royalties/artiste/`) follow the **ERA Music design system** in Claude (light theme: `#e1e1e1` ground, `#000000` ink, N27, monochrome charts and status chips), mirrored in `royalties/era.css` with the N27 web fonts in `royalties/fonts/` (atipo web licence, Nov 2026). Internal tools keep the house style below.
+What artists or partners see follows the **ERA Music design system** in Claude (light theme: `#e1e1e1` ground, `#000000` ink, one family N27, monochrome charts and status chips): the royalty statement under `royalties/artiste/` (mirrored in `royalties/era.css`), the release form under `release-form/`, and every mail sent to artists, built with `api/_release/mail.js` (HTML + plain text from one spec; logo `royalties/brand/era-logo-mail.png`, since Gmail does not show SVG). N27 web fonts live in `royalties/fonts/` (atipo web licence, Nov 2026); mail clients that ignore web fonts fall back to Helvetica/Arial. Copy sent to artists is in English. Internal tools keep the house style below.
 
 Any change to how an internal page looks, reads or behaves follows two layers, in this order of precedence:
 
