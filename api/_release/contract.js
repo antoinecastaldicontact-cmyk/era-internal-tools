@@ -72,10 +72,14 @@ export function contractTags(track, people, artists) {
   const split = String(f[F.track.splitMaster] || '').trim();
   if (!split) missing.push('Split master');
 
+  // Money terms: the Yes / No field and the amount must agree. A contradiction blocks the draft
+  // rather than guessing (a contract with an advance nobody agreed to is worse than no draft).
   const adv = Number(f[F.track.advanceAmount]) || 0;
   if (f[F.track.advance] === 'Yes' && !(adv > 0)) missing.push('AdvanceAmount (Advance = Yes)');
+  if (f[F.track.advance] === 'No' && adv > 0) missing.push('Advance = No mais AdvanceAmount rempli : vide le montant ou passe Advance à Yes');
   const fee = Number(f[F.track.fixFeeAmount]) || 0;
   if (f[F.track.fixFee] === 'Yes' && !(fee > 0)) missing.push('FixFee Amount (Fix Fee = Yes)');
+  if (f[F.track.fixFee] === 'No' && fee > 0) missing.push('Fix Fee = No mais FixFee Amount rempli : vide le montant ou passe Fix Fee à Yes');
 
   const names = artists.map(a => String(a.fields?.[F.artist.name] || '').trim()).filter(Boolean);
   if (!names.length) warnings.push('Main Artist vide : {{ArtistName}} reste vide');
