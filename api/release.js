@@ -20,6 +20,7 @@
 import { T, F, FN, PIPELINE, LOCKED, RELEASE_TYPE, PUBLISHER_CHOICE, q, find, findAll, get, create, update, uploadAttachment, recordUrl, ISRC_PREFIX, ROYALTIES } from './_release/airtable.js';
 import { driveConfigured, rootFolderId, ensureFolder, folderInfo, startResumable, putChunk, isDriveSessionUrl, uploadSmall, sendMail, shareFolder, createContract } from './_release/google.js';
 import { contractTags, CONTRACT_TEMPLATE_ID, CONTRACTS_FALLBACK_FOLDER } from './_release/contract.js';
+import { renderMail } from './_release/mail.js';
 import { signLink, readLink, signUpload, readUpload } from './_release/token.js';
 import { validate, clampData, FILE_KINDS, MASTERING, MAX_FILE_BYTES, MAX_FILES, personName, isInstrumental } from '../release-form/rules.js';
 
@@ -330,6 +331,11 @@ async function rightholderContacts(data) {
   return [...out.values()];
 }
 
+// « 2026-12-20 » → « 20 December 2026 » (en-GB, as on every artist-facing page).
+const longDate = (iso) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+  return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
+};
 const releaseTitle = (track, data) => clean(data.release?.title, 150) || clean(track.fields?.[F.track.name], 150);
 
 async function draftMails(track, data, already = []) {
@@ -339,13 +345,17 @@ async function draftMails(track, data, already = []) {
   let sent = 0;
   for (const c of (await rightholderContacts(data)).slice(0, 10)) {
     if (notified.includes(c.email)) continue;
-    const text = [
-      `Hi${c.name ? ' ' + c.name.split(' ')[0] : ''},`, '',
-      `The release form for « ${title} »${artists ? ` (${artists})` : ''} is being completed with ERA Music, and you are named in it as a rightholder${c.share ? `: ${c.share}% of the artist side of the master` : ''}.`, '',
-      'Nothing to do for now. When the form is submitted, everyone named in it receives the full recap and the next steps in one email thread.',
-      'If something looks wrong, reply to this email.', '', 'ERA Music',
-    ].join('\n');
-    const r = await sendMail({ to: [c.email], subject: `${title} · release form in progress`, text });
+    const mail = renderMail({
+      eyebrow: 'Release form · in progress',
+      title, subtitle: artists,
+      greeting: `Hi${c.name ? ' ' + c.name.split(' ')[0] : ''},`,
+      paragraphs: [
+        `The release form for « ${title} » is being completed with ERA Music, and you are named in it as a rightholder${c.share ? `: ${c.share}% of the artist side of the master` : ''}.`,
+        'Nothing to do for now. When the form is submitted, everyone named in it receives the full recap and the next steps in one email thread.',
+      ],
+      closing: ['If something looks wrong, reply to this email.'],
+    });
+    const r = await sendMail({ to: [c.email], subject: `${title} · release form in progress`, text: mail.text, html: mail.html });
     if (r.ok) { sent++; notified.push(c.email); }
   }
   return { sent, notified };
@@ -729,50 +739,62 @@ async function submit(req, res) {
     const fileList = (data.files || []).filter(f => f.status === 'done');
     const count = (k) => fileList.filter(f => f.kind === k).length;
     const isrcNow = track.fields?.[F.track.isrc];
-    const recap = [
-      'Hi all,', '',
-      `ERA Music received the release form for « ${title} ». Here is what was sent.`, '',
-      'RELEASE',
-      `• Title: ${title}${clean(r.version, 80) ? ` (${clean(r.version, 80)})` : ''}`,
-      `• Artists: ${mk((r.mainArtists || []).map(a => clean(a.name, 100)))}${(r.featuredArtists || []).length ? ` · featuring ${mk(r.featuredArtists.map(a => clean(a.name, 100)))}` : ''}`,
-      `• Release date: ${track.fields?.[F.track.releaseDate] || '—'}${r.type === 'EP' ? ` · EP « ${clean(r.epTitle, 150)} »` : ''}`,
-      isrcNow ? `• ISRC: ${isrcNow}` : null,
-      `• Genre: ${clean(r.genre, 60) || '—'} · Language: ${clean(r.language, 60) || '—'}${r.explicit === 'yes' ? ' · Explicit' : ''}`,
-      '', 'FILES',
-      `• Master WAV: ${count('master') ? 'received' : 'missing'}${count('version') ? ` · other versions: ${fileList.filter(f => f.kind === 'version').map(f => clean(f.label || f.name, 80)).join(', ')}` : ''}`,
-      `• Artwork: ${count('artwork') ? 'received' : 'missing'} · photos and videos: ${count('photo') + count('promo')}`,
-      folderUrl && shared.length ? `• Release folder: ${folderUrl} (edit access: ${shared.join(', ')})` : null,
-      '', 'CREDITS',
-      `• Composers: ${mk(names(c.composers))}`,
-      isInstrumental(data) ? null : `• Lyricists: ${mk(names(c.lyricists))}`,
-      `• Producers: ${mk(names(c.producers))}`,
-      clean(c.mix, 150) ? `• Mix: ${clean(c.mix, 150)}` : null,
-      '', 'RIGHTHOLDERS · MASTER (artist side, 100%)',
-      ...(data.rightholders || []).map(x => `• ${resolved[x.key]?.name || personName(people[x.key])}: ${Number(x.share)}%`),
-      '', 'PUBLISHING',
-      ...(pubRows.length ? pubRows.map(x => `• ${resolved[x.key]?.name || personName(people[x.key])}: ${Number(x.share)}%`) : ['• Not applicable']),
-      '', 'NEXT STEPS',
-      ...NEXT_STEPS.map((x, i) => `${i + 1}. ${x}`),
-      '', 'Reply to this email for anything about this release: everyone named above is in the thread.', '', 'ERA Music',
-    ].filter(x => x !== null).join('\n');
-    const sent = await sendMail({ to: loopTo, subject: `${title} · release form received`, text: recap });
+    const recap = renderMail({
+      eyebrow: 'Release form · received',
+      title,
+      subtitle: mk((r.mainArtists || []).map(a => clean(a.name, 100))),
+      greeting: 'Hi all,',
+      paragraphs: [`ERA Music received the release form for « ${title} ». Here is what was sent.`],
+      sections: [
+        { label: 'Release', items: [
+          `Title: ${title}${clean(r.version, 80) ? ` (${clean(r.version, 80)})` : ''}`,
+          `Artists: ${mk((r.mainArtists || []).map(a => clean(a.name, 100)))}${(r.featuredArtists || []).length ? ` · featuring ${mk(r.featuredArtists.map(a => clean(a.name, 100)))}` : ''}`,
+          `Release date: ${longDate(track.fields?.[F.track.releaseDate]) || '—'}${r.type === 'EP' ? ` · EP « ${clean(r.epTitle, 150)} »` : ''}`,
+          isrcNow ? `ISRC: ${isrcNow}` : null,
+          `Genre: ${clean(r.genre, 60) || '—'} · Language: ${clean(r.language, 60) || '—'}${r.explicit === 'yes' ? ' · Explicit' : ''}`,
+        ] },
+        { label: 'Files', items: [
+          `Master WAV: ${count('master') ? 'received' : 'missing'}${count('version') ? ` · other versions: ${fileList.filter(f => f.kind === 'version').map(f => clean(f.label || f.name, 80)).join(', ')}` : ''}`,
+          `Artwork: ${count('artwork') ? 'received' : 'missing'} · photos and videos: ${count('photo') + count('promo')}`,
+          folderUrl && shared.length ? `Release folder: edit access for ${shared.join(', ')}` : null,
+        ] },
+        { label: 'Credits', items: [
+          `Composers: ${mk(names(c.composers))}`,
+          isInstrumental(data) ? null : `Lyricists: ${mk(names(c.lyricists))}`,
+          `Producers: ${mk(names(c.producers))}`,
+          clean(c.mix, 150) ? `Mix: ${clean(c.mix, 150)}` : null,
+        ] },
+        { label: 'Rightholders · master (artist side, 100%)', items: (data.rightholders || []).map(x => `${resolved[x.key]?.name || personName(people[x.key])}: ${Number(x.share)}%`) },
+        { label: 'Publishing', items: pubRows.length ? pubRows.map(x => `${resolved[x.key]?.name || personName(people[x.key])}: ${Number(x.share)}%`) : ['Not applicable'] },
+        { label: 'Next steps', items: NEXT_STEPS, ordered: true },
+      ],
+      action: folderUrl && shared.length ? { label: 'Open the release folder', url: folderUrl } : null,
+      closing: ['Reply to this email for anything about this release: everyone named above is in the thread.'],
+    });
+    const sent = await sendMail({ to: loopTo, subject: `${title} · release form received`, text: recap.text, html: recap.html });
     if (!sent.ok) warnings.push('mail récap ayants droits: ' + sent.error);
   } else {
     warnings.push('aucun email ayant droit : pas de mail récap ni de partage Drive');
   }
 
   const to = (process.env.RELEASE_NOTIFY_EMAILS || 'acastaldi@eramusic.io').split(/[\s,;]+/).filter(isEmail);
-  const lines = [
-    `Formulaire de release envoyé : ${productName}`,
-    `Mail récap (fil ayants droits) : ${[...new Set([...holders.map(h => clean(h.email, 200).toLowerCase()), ...recipients].filter(isEmail))].slice(0, 10).join(', ') || '—'}`,
-    `Accès Drive en écriture : ${shared.join(', ') || '—'}`,
-    `Airtable : ${recordUrl(T.tracks, track.id)}`,
-    folderUrl ? `Drive : ${folderUrl}` : '',
-    '', 'Contrôles automatiques :', ...(flags.length ? flags.map(x => '• ' + x) : ['Aucune alerte.']),
-    ...(warnings.length ? ['', ...warnings.map(w => '⚠ ' + w)] : []),
-    '', 'Prochaine étape : QC dans Airtable (Pipeline → QC validé ou Correction demandée).',
-  ];
-  const mail = await sendMail({ to, subject: `Release form · ${productName}`, text: lines.join('\n'), replyTo: recipients[0] });
+  const internal = renderMail({
+    eyebrow: 'Formulaire de release · envoyé',
+    title: productName,
+    paragraphs: ['Le formulaire vient d\'être envoyé. Contrôles automatiques et alertes ci-dessous, détail dans QC Flags.'],
+    sections: [
+      { label: 'Envoi', items: [
+        `Fil récap ayants droits : ${[...new Set([...holders.map(h => clean(h.email, 200).toLowerCase()), ...recipients].filter(isEmail))].slice(0, 10).join(', ') || '—'}`,
+        `Accès Drive en écriture : ${shared.join(', ') || '—'}`,
+        folderUrl ? `Drive : ${folderUrl}` : null,
+      ] },
+      { label: 'Contrôles automatiques', items: flags.length ? flags : ['Aucune alerte.'] },
+      { label: 'Alertes', items: warnings.map(w => '⚠ ' + w) },
+    ],
+    action: { label: 'Ouvrir dans Airtable', url: recordUrl(T.tracks, track.id) },
+    closing: ['Prochaine étape : QC dans Airtable (Pipeline → QC validé ou Correction demandée).'],
+  });
+  const mail = await sendMail({ to, subject: `Release form · ${productName}`, text: internal.text, html: internal.html, replyTo: recipients[0] });
   if (!mail.ok) {
     console.error('[release submit] mail', mail.error);
     warnings.push('mail: ' + mail.error);
@@ -859,15 +881,19 @@ async function correction(req, res) {
   const flag = (line) => update(T.tracks, r, { [F.track.qcFlags]: `${String(f[F.track.qcFlags] || '').trim()}\n${line}`.trim() }).catch(() => {});
   if (!to.length) { await flag(`⚠ Correction (${stamp}) : aucun email d'ayant droit dans le formulaire, mail non envoyé. Envoie le lien à la main.`); return page('Nothing sent: no rightholder email.'); }
   const title = releaseTitle(track, data);
-  const text = [
-    'Hi,', '',
-    `ERA has reviewed the release form for « ${title} » and needs a few changes before preparing the contract:`, '',
-    note, '',
-    `The form is open again at the same link: ${link}`,
-    'Change what is listed above and press Submit again. Everything else you entered is kept.', '',
-    'Reply to this email for any question: everyone named in the release is in the thread.', '', 'ERA Music',
-  ].join('\n');
-  const sent = await sendMail({ to, subject: `${title} · changes requested`, text });
+  const mail = renderMail({
+    eyebrow: 'Release form · changes requested',
+    title,
+    greeting: 'Hi,',
+    paragraphs: [`ERA has reviewed the release form for « ${title} » and needs a few changes before preparing the contract:`],
+    note,
+    action: { label: 'Open the form', url: link },
+    closing: [
+      'The form opens again at the same link, with this note on top. Change what is listed above and press Submit again: everything else you entered is kept.',
+      'Reply to this email for any question: everyone named in the release is in the thread.',
+    ],
+  });
+  const sent = await sendMail({ to, subject: `${title} · changes requested`, text: mail.text, html: mail.html });
   await flag(sent.ok ? `• Correction envoyée aux ayants droits (${stamp}) : ${to.join(', ')}` : `⚠ Correction (${stamp}) : mail non envoyé (${clean(sent.error, 200)}). Envoie le lien à la main.`);
   return page(sent.ok ? `Correction sent to ${to.length} rightholder(s).` : 'Mail not sent: see QC Flags.');
 }
