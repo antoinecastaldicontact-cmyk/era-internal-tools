@@ -4,6 +4,9 @@
   "functions": {
     "api/release.js": {
       "maxDuration": 60
+    },
+    "api/streams-cockpit.js": {
+      "maxDuration": 300
     }
   },
   "headers": [
@@ -32,6 +35,12 @@
       ],
       "destination": "https://eramusic.io/",
       "permanent": false
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/streams-cockpit/?refresh=1",
+      "schedule": "40 8 * * *"
     }
   ]
 }

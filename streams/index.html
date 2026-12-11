@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex,nofollow">
+<title>ERA · Cockpit streams</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/royalties/style.css">
+<style>
+.pbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:-6px 0 22px}
+.pbar .dates{display:inline-flex;gap:6px;align-items:center;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:var(--text2)}
+.pbar input[type=date]{background:var(--bg2);color:var(--text);border:.5px solid var(--border2);border-radius:8px;min-height:32px;padding:4px 8px;font-family:'JetBrains Mono',monospace;font-size:11px;color-scheme:dark}
+.pbar input[type=date]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.pbar .seg button{min-height:32px}
+.pbar .seg button[aria-pressed="true"]{background:var(--bg3);color:var(--text)}
+.vc{display:inline-flex;align-items:center;gap:4px;font-family:'JetBrains Mono',monospace;font-size:11px;white-space:nowrap}
+.vc .i{font-size:9px}
+.vc.up .i{color:var(--good)}.vc.down .i{color:var(--crit)}.vc.mu{color:var(--muted)}
+.kpi .vc{font-size:11.5px;margin-top:6px}
+.tg{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--ink2);white-space:nowrap}
+.tg .i{width:12px;text-align:center;font-size:11px}
+.tg.up .i{color:var(--good)}.tg.down .i{color:var(--crit)}.tg.jump .i{color:var(--good)}.tg.drop .i{color:var(--warn)}.tg.new .i{color:var(--accent2)}.tg.mu{color:var(--muted)}
+.sig{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@media (max-width:1000px){.sig{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px){.sig{grid-template-columns:1fr}}
+.sg{background:var(--bg2);border:.5px solid var(--border);border-radius:12px;padding:12px 12px 8px;min-width:0}
+.sg-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px}
+.sg-h .tg{font-size:12.5px;color:var(--ink)}
+.sg-n{font-family:'JetBrains Mono',monospace;font-size:10px;color:var(--muted)}
+.sg ol{list-style:none}
+.sg li a{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:baseline;padding:6px 4px;border-radius:6px;text-decoration:none;font-size:12px;color:var(--ink2)}
+.sg li a:hover,.sg li a:focus-visible{background:var(--bg3);color:var(--ink)}
+.sg li a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.sg .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sg .v{font-family:'JetBrains Mono',monospace;font-size:10.5px;color:var(--ink2);white-space:nowrap}
+.sg .empty{padding:8px 4px}
+.tbl th button{all:unset;cursor:pointer;display:inline-flex;gap:4px;align-items:center}
+.tbl th button:hover{color:var(--text)}
+.tbl th button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tbl td.rank{color:var(--muted);font-family:'JetBrains Mono',monospace;font-size:10.5px;width:28px}
+.tbl tr.link:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.spark{display:block}
+@media (max-width:760px){.hide-sm{display:none}.tbl td.t{min-width:0;white-space:normal}.tbl td.rank,.tbl th.rank{display:none}}
+.share{font-family:'JetBrains Mono',monospace;font-size:10px;color:var(--muted)}
+.tsel{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+.tsel select{min-width:min(420px,100%)}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"><div class="loading">Chargement du cockpit…</div></div>
+<script src="/royalties/lib.js"></script>
+<script src="/royalties/viz.js"></script>
+<script>
+(function () {
+  const app = document.getElementById('app');
+  const { C } = V;
+  const CACHE = 'era_streams_model';
+  const DAY = 86400000;
+  const iso = (n) => new Date(n * DAY).toISOString().slice(0, 10);
+  const num = (s) => Math.round(Date.parse(s + 'T00:00:00Z') / DAY);
+  const MON = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+  const dShort = (s) => `${+s.slice(8, 10)} ${MON[+s.slice(5, 7) - 1]}`;
+  const dLong = (s) => `${+s.slice(8, 10)} ${MON[+s.slice(5, 7) - 1]} ${s.slice(0, 4)}`;
+  const mY = (s) => `${MON[+s.slice(5, 7) - 1]} ${s.slice(2, 4)}`;
+  const esc = R.esc;
+
+  // Thresholds (validated 05/12/2026: ±10 % on 28 days, read with the volume).
+  const TREND = 0.10;      // Monte / Baisse: 28 days vs the 28 before
+  const SUDDEN = 0.30;     // Reprise / Décroche: last 7 days vs the 4 weeks before
+  const FLOOR = 10;        // streams per day under which a variation means nothing
+
+  let D, M; // raw payload, prepared model
+  const S = { period: '28', from: null, to: null, gran: 'auto', sort: { k: 'cur', dir: -1 }, track: null };
+
+  // ---------- load ----------
+  async function load(full) {
+    if (!full) {
+      const raw = R.store.get(CACHE, sessionStorage);
+      if (raw) {
+        try { const c = JSON.parse(raw); if (Date.now() - c.at < 5 * 60 * 1000) return c.data; } catch (e) { /* ignore */ }
+      }
+    }
+    const data = await R.admin(`/api/streams-cockpit/${full ? '?full=1' : ''}`);
+    R.store.set(CACHE, JSON.stringify({ at: Date.now(), data }), sessionStorage);
+    return data;
+  }
+
+  async function start(full) {
+    app.innerHTML = '<div class="loading" id="ld">Chargement du cockpit…</div>';
+    const slow = setTimeout(() => { const el = document.getElementById('ld'); if (el) el.textContent = 'Lecture complète d’Airtable (environ une minute la première fois)…'; }, 5000);
+    try {
+      D = await load(full);
+      clearTimeout(slow);
+      M = prep(D);
+      if (!S.track || !M.byId.has(S.track)) S.track = R.qs('t') && M.byId.has(R.qs('t')) ? R.qs('t') : M.tracks.slice().sort((a, b) => sumR(b, M.N - 28, M.N - 1).s - sumR(a, M.N - 28, M.N - 1).s)[0]?.id;
+      render();
+    } catch (e) {
+      clearTimeout(slow);
+      if (e.code === 'no_key' || e.code === 'unauthorized') {
+        return R.lock(app, e.code === 'unauthorized' ? 'Clé refusée. Colle la clé ROYALTIES_ADMIN_KEY.' : null, () => start());
+      }
+      const extra = {
+        missing_blob_token: 'BLOB_READ_WRITE_TOKEN absent de Vercel (store era-streams-cockpit).',
+        no_access_to_base: 'Le token Airtable de Vercel n’a pas accès à la base ERA - Reporting (appN4SidhnDG2xGPc).',
+      }[e.code];
+      app.innerHTML = `<div class="err"><b>Impossible de charger les données.</b><br>${esc(extra || R.errorText(e.code))}</div>`;
+    }
+  }
+
+  // ---------- model ----------
+  // Every series on one day axis [d0 … asOf]. null = no value that day (never a zero).
+  function prep(D) {
+    const live = D.tracks.filter((t) => t.d0 != null && t.daily.length);
+    let lo = Infinity, hi = -Infinity;
+    for (const t of live) { lo = Math.min(lo, t.d0); hi = Math.max(hi, t.d0 + t.daily.length - 1); }
+    const at = (t, d) => { const i = d - t.d0; return i >= 0 && i < t.daily.length ? t.daily[i] : null; };
+    const cnt = (d) => live.reduce((n, t) => n + (at(t, d) != null ? 1 : 0), 0);
+    // Last complete day: a day where far fewer titles have a value than the day before is partial.
+    let asOf = hi;
+    for (let k = 0; k < 3 && asOf > lo && cnt(asOf) < 0.9 * cnt(asOf - 1); k++) asOf--;
+    const N = asOf - lo + 1;
+    const days = Array.from({ length: N }, (_, i) => iso(lo + i));
+    const tracks = live.map((t) => {
+      const v = new Array(N).fill(null);
+      let first = null, last = null;
+      for (let i = 0; i < t.daily.length; i++) {
+        const k = t.d0 - lo + i;
+        if (k >= N) break;
+        if (t.daily[i] != null) { v[k] = t.daily[i]; if (first == null) first = k; last = k; }
+      }
+      return { id: t.id, label: t.label, spotifyId: t.spotifyId, total: t.total, v, first, last };
+    }).filter((t) => t.first != null);
+    // A title is expected every day from its first value; up to asOf if it still reports (last 7 days).
+    for (const t of tracks) t.end = t.last >= N - 8 ? N - 1 : t.last;
+    const tot = new Array(N).fill(0), miss = new Array(N).fill(0);
+    for (const t of tracks) for (let i = t.first; i <= t.end; i++) { if (t.v[i] == null) miss[i]++; else tot[i] += t.v[i]; }
+    const byId = new Map(tracks.map((t) => [t.id, t]));
+    return { N, lo, asOf: days[N - 1], days, tracks, tot, miss, byId, untracked: D.tracks.length - tracks.length };
+  }
+
+  // Sum of a track over [a, b] (indexes). n = days with a value.
+  function sumR(t, a, b) {
+    let s = 0, n = 0;
+    for (let i = Math.max(0, a); i <= b; i++) { const x = t.v[i]; if (x != null) { s += x; n++; } }
+    return { s, n };
+  }
+  const sumTot = (a, b) => { let s = 0; for (let i = Math.max(0, a); i <= b; i++) s += M.tot[i]; return s; };
+  const missIn = (a, b) => { let s = 0; for (let i = Math.max(0, a); i <= b; i++) s += M.miss[i]; return s; };
+
+  // Selected period → [a, b] and the comparison period [pa, pb] (null when out of range).
+  function period() {
+    const b0 = M.N - 1;
+    let a, b = b0, label, prevLabel;
+    const y = M.asOf.slice(0, 4);
+    switch (S.period) {
+      case '7': a = b - 6; label = '7 derniers jours'; prevLabel = 'vs 7 j précédents'; break;
+      case '28': a = b - 27; label = '28 derniers jours'; prevLabel = 'vs 28 j précédents'; break;
+      case '90': a = b - 89; label = '90 derniers jours'; prevLabel = 'vs 90 j précédents'; break;
+      case '365': a = b - 364; label = '12 derniers mois'; prevLabel = 'vs 12 mois précédents'; break;
+      case 'ytd': a = num(`${y}-01-01`) - M.lo; label = `${y} à date`; prevLabel = `vs même période ${+y - 1}`; break;
+      case 'all': a = 0; label = 'Depuis le début'; prevLabel = ''; break;
+      default: {
+        a = S.from ? num(S.from) - M.lo : b - 27;
+        b = S.to ? num(S.to) - M.lo : b0;
+        label = 'Dates choisies'; prevLabel = 'vs période précédente';
+      }
+    }
+    a = Math.max(0, Math.min(a, b0)); b = Math.max(a, Math.min(b, b0));
+    let pa = null, pb = null;
+    if (S.period === 'ytd') {
+      pa = num(`${+y - 1}-01-01`) - M.lo;
+      pb = num(`${+y - 1}${M.days[b].slice(4)}`) - M.lo;
+    } else if (S.period !== 'all') { const L = b - a + 1; pa = a - L; pb = a - 1; }
+    if (pa != null && pa < 0) pa = pb = null;
+    return { a, b, pa, pb, L: b - a + 1, label, prevLabel };
+  }
+
+  // Buckets of the chart: one per day, or Monday-based weeks over long ranges.
+  function buckets(P) {
+    const week = S.gran === 'week' || (S.gran === 'auto' && P.L > 120);
+    const out = [];
+    for (let i = P.a; i <= P.b; i++) {
+      const dn = M.lo + i;
+      if (!week) { out.push({ key: M.days[i], a: i, b: i }); continue; }
+      const dow = (new Date(dn * DAY).getUTCDay() + 6) % 7; // 0 = Monday
+      if (!out.length || dow === 0) out.push({ key: iso(dn - dow), a: i, b: i });
+      else out[out.length - 1].b = i;
+    }
+    return { week, list: out };
+  }
+  const bucketSum = (t, bk) => { const r = sumR(t, bk.a, bk.b); return r.n ? r.s : null; };
+  // In weekly mode an incomplete week (edges of the period) is left out of the line: a 3-day
+  // week drawn next to 7-day weeks reads as a collapse. Its value stays in the tooltip.
+  const partial = (bk, x) => bk.week && x.b - x.a + 1 < 7;
+  const plot = (bk, x, v) => (partial(bk, x) ? null : v);
+  const partialNote = (bk, x, v) => (partial(bk, x) ? `<div class="tip-note">semaine partielle (${x.b - x.a + 1} j) : ${v == null ? '—' : R.int(v)} streams, hors courbe</div>` : '');
+
+  // Variation; null when the title has no full comparison period (new, too small).
+  function variation(cur, prev) { return prev > 0 ? cur / prev - 1 : null; }
+
+  // Signal of a title at the last day: one tag, sudden moves first.
+  function signal(t) {
+    const b = M.N - 1;
+    if (t.first > b - 55) return { k: 'new' };
+    const s28 = sumR(t, b - 27, b).s, p28 = sumR(t, b - 55, b - 28).s;
+    const s7 = sumR(t, b - 6, b).s, base = sumR(t, b - 34, b - 7).s;
+    const avg7 = s7 / 7, avgBase = base / 28;
+    if (p28 / 28 < FLOOR && avgBase < FLOOR) return { k: 'low', v28: variation(s28, p28) };
+    const v28 = variation(s28, p28), r7 = avgBase > 0 ? avg7 / avgBase - 1 : null;
+    const out = { v28, r7, d28: s28 - p28, d7: (avg7 - avgBase) * 7 };
+    if (r7 != null && avgBase >= FLOOR && r7 >= SUDDEN && !(v28 >= TREND)) return { ...out, k: 'jump' };
+    if (r7 != null && avgBase >= FLOOR && r7 <= -SUDDEN && !(v28 <= -TREND)) return { ...out, k: 'drop' };
+    if (v28 != null && v28 >= TREND) return { ...out, k: 'up' };
+    if (v28 != null && v28 <= -TREND) return { ...out, k: 'down' };
+    return { ...out, k: 'flat' };
+  }
+  const TAG = {
+    up: { i: '▲', fr: 'Monte', cls: 'up', hint: '28 j vs 28 j précédents ≥ +10 %' },
+    down: { i: '▼', fr: 'Baisse', cls: 'down', hint: '28 j vs 28 j précédents ≤ −10 %' },
+    jump: { i: '↗', fr: 'Reprise soudaine', cls: 'jump', hint: '7 derniers jours ≥ +30 % vs les 4 semaines d’avant' },
+    drop: { i: '↘', fr: 'Décroche', cls: 'drop', hint: '7 derniers jours ≤ −30 % vs les 4 semaines d’avant' },
+    flat: { i: '–', fr: 'Stable', cls: 'mu', hint: 'entre −10 % et +10 % sur 28 j' },
+    new: { i: '✦', fr: 'Récent', cls: 'new', hint: 'moins de 8 semaines de données' },
+    low: { i: '·', fr: 'Faible volume', cls: 'mu', hint: 'moins de 10 streams par jour' },
+  };
+  const sPct = (v, d = 1) => (v == null || !isFinite(v) ? '—' : `${v >= 0 ? '+' : '−'}${R.pct(Math.abs(v), d)}`);
+  const tagHtml = (k) => { const g = TAG[k]; return `<span class="tg ${g.cls}" title="${esc(g.hint)}"><span class="i" aria-hidden="true">${g.i}</span>${esc(g.fr)}</span>`; };
+  const vcHtml = (v) => (v == null || !isFinite(v)
+    ? '<span class="vc mu">—</span>'
+    : `<span class="vc ${v >= 0 ? 'up' : 'down'}"><span class="i" aria-hidden="true">${v >= 0 ? '▲' : '▼'}</span><span>${sPct(v)}</span></span>`);
+
+  // ---------- render ----------
+  function render() {
+    const tab = (location.hash || '#catalogue').slice(1);
+    const P = period();
+    const errBanner = D.refreshError ? `<div class="banner"><b>Mise à jour Airtable impossible</b> : données du ${esc(R.dateTime(D.builtAt))}.</div>` : '';
+    app.innerHTML = `
+      <div class="brand"><a href="/">ERA · Internal</a><span>/</span><span>Streams</span></div>
+      <div class="top">
+        <div>
+          <h1>Cockpit <b>streams</b></h1>
+          <p class="sub">Spotify · ${M.tracks.length} titres suivis · données jusqu’au <b>${dLong(M.asOf)}</b> · mis à jour ${esc(R.dateTime(D.builtAt))}</p>
+        </div>
+        <div class="actions"><button class="btn" id="refresh" title="Relire Airtable maintenant">↻ Rafraîchir</button><button class="btn" id="logout">Clé</button></div>
+      </div>
+      ${errBanner}
+      <nav class="tabs" aria-label="Vues">
+        <a href="#catalogue" ${tab === 'catalogue' ? 'aria-current="page"' : ''}>Catalogue</a>
+        <a href="#titre" ${tab === 'titre' ? 'aria-current="page"' : ''}>Titre</a>
+        <a href="#comparer" ${tab === 'comparer' ? 'aria-current="page"' : ''}>Comparer</a>
+      </nav>
+      ${periodBar(P)}
+      <div id="view"></div>
+      <div class="foot"><span>Base Airtable ERA - Reporting · Tracks + Songs · relevé Make quotidien (J-2), historique Spotify for Artists depuis 2024</span><span>${R.int(D.rows)} lignes</span></div>`;
+    const view = document.getElementById('view');
+    if (tab === 'titre') renderTitle(view, P);
+    else if (tab === 'comparer') renderCompare(view, P);
+    else renderCatalogue(view, P);
+    wire(P);
+  }
+
+  function periodBar(P) {
+    const opts = [['7', '7 j'], ['28', '28 j'], ['90', '90 j'], ['365', '12 mois'], ['ytd', M.asOf.slice(0, 4)], ['all', 'Tout']];
+    const grans = [['auto', 'Auto'], ['day', 'Jour'], ['week', 'Semaine']];
+    return `<div class="pbar" role="group" aria-label="Période">
+      <div class="seg" id="pseg">${opts.map(([k, l]) => `<button type="button" data-p="${k}" aria-pressed="${S.period === k}">${l}</button>`).join('')}</div>
+      <span class="dates"><label for="dfrom">du</label><input type="date" id="dfrom" min="${M.days[0]}" max="${M.asOf}" value="${M.days[P.a]}">
+        <label for="dto">au</label><input type="date" id="dto" min="${M.days[0]}" max="${M.asOf}" value="${M.days[P.b]}"></span>
+      <div class="seg" id="gseg" aria-label="Pas du graphique">${grans.map(([k, l]) => `<button type="button" data-g="${k}" aria-pressed="${S.gran === k}">${l}</button>`).join('')}</div>
+    </div>`;
+  }
+
+  function wire(P) {
+    document.getElementById('refresh').onclick = () => { R.store.del(CACHE, sessionStorage); start(); };
+    document.getElementById('logout').onclick = () => { R.resetKey(); R.store.del(CACHE, sessionStorage); start(); };
+    document.querySelectorAll('#pseg button').forEach((b) => b.onclick = () => { S.period = b.dataset.p; S.from = S.to = null; render(); });
+    document.querySelectorAll('#gseg button').forEach((b) => b.onclick = () => { S.gran = b.dataset.g; render(); });
+    const onDate = () => {
+      const f = document.getElementById('dfrom').value, t = document.getElementById('dto').value;
+      if (!f || !t) return;
+      S.period = 'custom'; S.from = f <= t ? f : t; S.to = f <= t ? t : f; render();
+    };
+    document.getElementById('dfrom').onchange = onDate;
+    document.getElementById('dto').onchange = onDate;
+  }
+
+  const kpi = (label, value, sub) => `<div class="kpi"><div class="kpi-l">${esc(label)}</div><div class="kpi-v">${value}</div>${sub ? `<div class="kpi-s">${sub}</div>` : ''}</div>`;
+
+  function catalogueRows(P) {
+    return M.tracks.map((t) => {
+      const cur = sumR(t, P.a, P.b), prev = P.pa != null ? sumR(t, P.pa, P.pb) : null;
+      // No % when the title did not exist over the whole comparison period.
+      const comparable = prev && t.first <= P.pa;
+      return {
+        t, cur: cur.s, days: cur.n, avg: cur.n ? cur.s / cur.n : null,
+        var: comparable ? variation(cur.s, prev.s) : null, sig: signal(t),
+        total: t.total ? t.total.value : null,
+      };
+    });
+  }
+
+  function renderCatalogue(view, P) {
+    const cur = sumTot(P.a, P.b), prev = P.pa != null ? sumTot(P.pa, P.pb) : null;
+    const rows = catalogueRows(P);
+    const active = rows.filter((r) => r.cur > 0).length;
+    const cumul = rows.reduce((s, r) => s + (r.total || 0), 0);
+    const gaps = missIn(P.a, P.b);
+    view.innerHTML = `
+      <div class="kpis">
+        ${kpi(`Streams · ${P.label}`, `<span data-k="cur">${R.int(cur)}</span>`, prev != null ? `${vcHtml(variation(cur, prev))} <span>${esc(P.prevLabel)}</span>` : '')}
+        ${kpi('Moyenne par jour', R.int(cur / P.L), `${R.int(P.L)} jour${P.L > 1 ? 's' : ''}, du ${dShort(M.days[P.a])} au ${dShort(M.days[P.b])}`)}
+        ${kpi('Titres actifs', `${active} / ${M.tracks.length}`, 'au moins un stream sur la période')}
+        ${kpi('Cumul catalogue', R.intC(cumul), 'compteur public Spotify, tous les titres suivis')}
+      </div>
+      <div class="card" id="c-total">
+        <div class="card-h"><div><div class="card-t">Streams du catalogue</div><div class="card-d" id="c-total-d"></div></div></div>
+        <div class="chart" id="ch-total"></div>
+        ${gaps ? `<p class="kpi-s">${R.int(gaps)} jour${gaps > 1 ? 's' : ''}-titre sans relevé sur la période : la courbe les compte comme absents, pas comme zéro.</p>` : ''}
+      </div>
+      <div class="section-label">Mouvements au ${dShort(M.asOf)}</div>
+      <div class="sig" id="sig"></div>
+      <div class="section-label">Tous les titres · ${esc(P.label)}</div>
+      <div class="card"><div class="tbl-wrap" id="tbl"></div></div>`;
+
+    const bk = buckets(P);
+    document.getElementById('c-total-d').textContent = bk.week ? 'Total par semaine complète (lundi → dimanche)' : 'Total par jour';
+    V.line(document.getElementById('ch-total'), {
+      months: bk.list.map((x) => x.key),
+      series: [{ name: 'Streams', color: C.aqua, values: bk.list.map((x) => plot(bk, x, sumTot(x.a, x.b))) }],
+      yFmt: R.intC, yTip: R.int, h: 260,
+      xFmt: (k) => (P.L > 400 ? mY(k) : dShort(k)),
+      tipFmt: (k) => (bk.week ? `Semaine du ${dLong(k)}` : dLong(k)),
+      extra: (i) => {
+        const x = bk.list[i], m = missIn(x.a, x.b);
+        return `${partialNote(bk, x, sumTot(x.a, x.b))}${m ? `<div class="tip-note">${m} titre${m > 1 ? 's' : ''}-jour sans relevé</div>` : ''}`;
+      },
+      label: 'Streams du catalogue',
+    });
+
+    // Signals: biggest absolute moves first (a +10 % on 5 000 streams/day outranks +80 % on 12).
+    const groups = ['up', 'down', 'jump', 'drop'].map((k) => {
+      const list = rows.filter((r) => r.sig.k === k).sort((x, y) => Math.abs((k === 'jump' || k === 'drop') ? y.sig.d7 : y.sig.d28) - Math.abs((k === 'jump' || k === 'drop') ? x.sig.d7 : x.sig.d28));
+      return { k, list };
+    });
+    document.getElementById('sig').innerHTML = groups.map(({ k, list }) => {
+      const sudden = k === 'jump' || k === 'drop';
+      return `<div class="sg"><div class="sg-h">${tagHtml(k)}<span class="sg-n">${list.length} titre${list.length > 1 ? 's' : ''}</span></div>
+        <ol>${list.slice(0, 5).map((r) => `<li><a href="#titre" data-t="${esc(r.t.id)}" title="${esc(TAG[k].hint)}"><span class="t">${esc(r.t.label)}</span><span class="v">${sPct(sudden ? r.sig.r7 : r.sig.v28, 0)}</span></a></li>`).join('') || '<li class="empty">Aucun</li>'}</ol></div>`;
+    }).join('');
+    document.querySelectorAll('#sig a[data-t]').forEach((a) => a.addEventListener('click', () => { S.track = a.dataset.t; }));
+
+    drawTable(rows, P);
+  }
+
+  function spark(t, P) {
+    const W = 96, H = 24;
+    const bk = buckets({ ...P, L: P.L });
+    let vals = bk.list.map((x) => bucketSum(t, x));
+    // At most ~60 points: merge consecutive buckets.
+    const k = Math.ceil(vals.length / 60);
+    if (k > 1) { const m = []; for (let i = 0; i < vals.length; i += k) { const s = vals.slice(i, i + k).filter((v) => v != null); m.push(s.length ? s.reduce((a, b) => a + b, 0) : null); } vals = m; }
+    const ok = vals.filter((v) => v != null);
+    if (ok.length < 2) return '';
+    const hi = Math.max(...ok) || 1;
+    const x = (i) => (vals.length > 1 ? (i / (vals.length - 1)) * (W - 2) + 1 : W / 2);
+    const y = (v) => H - 2 - (v / hi) * (H - 4);
+    let d = '', pen = false;
+    vals.forEach((v, i) => { if (v == null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`; pen = true; });
+    return `<svg class="spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true"><path d="${d}" fill="none" stroke="${C.aqua}" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
+  }
+
+  function drawTable(rows, P) {
+    const el = document.getElementById('tbl');
+    const totalCur = rows.reduce((s, r) => s + r.cur, 0) || 1;
+    const sk = S.sort.k, dir = S.sort.dir;
+    const val = (r) => (sk === 'label' ? r.t.label : sk === 'sig' ? r.sig.k : r[sk]);
+    const sorted = rows.slice().sort((a, b) => {
+      const x = val(a), y = val(b);
+      if (x == null && y == null) return 0;
+      if (x == null) return 1;
+      if (y == null) return -1;
+      return (typeof x === 'string' ? x.localeCompare(y, 'fr') : x - y) * dir;
+    });
+    const th = (k, label, cls = '') => `<th class="${cls}" aria-sort="${sk === k ? (dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button" data-s="${k}">${label}${sk === k ? (dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`;
+    el.innerHTML = `<table class="tbl"><thead><tr>
+        <th class="rank">#</th>${th('label', 'Titre')}${th('cur', 'Streams', 'n')}${th('var', 'Var.', 'n')}${th('avg', 'Moy./jour', 'n hide-sm')}
+        <th class="n hide-sm">Part</th>${th('sig', 'Tendance', 'hide-sm')}${th('total', 'Cumul', 'n hide-sm')}<th class="hide-sm">Courbe</th>
+      </tr></thead><tbody>${sorted.map((r, i) => `<tr class="link" tabindex="0" data-t="${esc(r.t.id)}">
+        <td class="rank">${i + 1}</td><td class="t">${esc(r.t.label)}</td>
+        <td class="n">${R.int(r.cur)}</td><td class="n">${r.var == null && r.t.first > (P.pa ?? -1) && P.pa != null ? '<span class="vc mu" title="pas de période de comparaison complète">récent</span>' : vcHtml(r.var)}</td>
+        <td class="n hide-sm">${r.avg == null ? '—' : R.int(r.avg)}</td>
+        <td class="n hide-sm"><span class="share">${r.cur && r.cur / totalCur < 0.001 ? '< 0,1 %' : R.pct(r.cur / totalCur, 1)}</span></td>
+        <td class="hide-sm">${tagHtml(r.sig.k)}</td>
+        <td class="n hide-sm" title="${r.t.total ? `au ${esc(dLong(r.t.total.date))}` : ''}">${r.total == null ? '—' : R.int(r.total)}</td>
+        <td class="hide-sm">${spark(r.t, P)}</td></tr>`).join('')}</tbody></table>`;
+    el.querySelectorAll('th button').forEach((b) => b.onclick = () => {
+      const k = b.dataset.s;
+      S.sort = S.sort.k === k ? { k, dir: -S.sort.dir } : { k, dir: k === 'label' ? 1 : -1 };
+      drawTable(rows, P);
+    });
+    const open = (tr) => { S.track = tr.dataset.t; location.hash = '#titre'; };
+    el.querySelectorAll('tr.link').forEach((tr) => {
+      tr.onclick = () => open(tr);
+      tr.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); open(tr); } };
+    });
+  }
+
+  function renderTitle(view, P) {
+    const ranked = M.tracks.map((t) => ({ t, s: sumR(t, M.N - 28, M.N - 1).s })).sort((a, b) => b.s - a.s);
+    const t = M.byId.get(S.track) || ranked[0].t;
+    S.track = t.id;
+    const cur = sumR(t, P.a, P.b), prev = P.pa != null && t.first <= P.pa ? sumR(t, P.pa, P.pb) : null;
+    const b = M.N - 1;
+    const v30 = t.first <= b - 59 ? variation(sumR(t, b - 29, b).s, sumR(t, b - 59, b - 30).s) : null;
+    const catCur = sumTot(P.a, P.b) || 1;
+    const sig = signal(t);
+    view.innerHTML = `
+      <div class="tsel pick"><label for="tpick">Titre</label><select id="tpick">${ranked.map((r) => `<option value="${esc(r.t.id)}" ${r.t.id === t.id ? 'selected' : ''}>${esc(r.t.label)}</option>`).join('')}</select>${tagHtml(sig.k)}</div>
+      <div class="kpis">
+        ${kpi(`Streams · ${P.label}`, R.int(cur.s), prev ? `${vcHtml(variation(cur.s, prev.s))} <span>${esc(P.prevLabel)}</span>` : (P.pa != null ? '<span class="vc mu">pas de période de comparaison complète</span>' : ''))}
+        ${kpi('Moyenne par jour', cur.n ? R.int(cur.s / cur.n) : '—', `${R.pct(cur.s / catCur, 1)} du catalogue sur la période`)}
+        ${kpi('Variation 30 jours', sPct(v30), `30 derniers jours vs les 30 d’avant, au ${dShort(M.asOf)}`)}
+        ${kpi('Cumul', t.total ? R.int(t.total.value) : '—', t.total ? `compteur public Spotify au ${dShort(t.total.date)}` : '')}
+        ${kpi('Données depuis', dLong(M.days[t.first]), t.first === 0 ? 'début de l’historique de la base' : '')}
+      </div>
+      <div class="card"><div class="card-h"><div><div class="card-t">${esc(t.label)}</div><div class="card-d" id="ct-d"></div></div>
+        ${t.spotifyId ? `<a class="btn" href="https://open.spotify.com/track/${encodeURIComponent(t.spotifyId)}" target="_blank" rel="noopener">Ouvrir sur Spotify ↗</a>` : ''}</div>
+        <div class="chart" id="ch-title"></div></div>`;
+    const bk = buckets(P);
+    const vals = bk.list.map((x) => plot(bk, x, bucketSum(t, x)));
+    const series = [{ name: bk.week ? 'Streams par semaine' : 'Streams par jour', color: C.aqua, values: vals }];
+    if (!bk.week && P.L >= 14) {
+      // 7-day mean, only where the 7 days all have a value.
+      const roll = bk.list.map((x) => {
+        let s = 0;
+        for (let i = x.a - 6; i <= x.a; i++) { const v = i >= 0 ? t.v[i] : null; if (v == null) return null; s += v; }
+        return s / 7;
+      });
+      series.push({ name: 'Moyenne 7 jours', color: C.ink2, values: roll, dash: '4 3' });
+    }
+    document.getElementById('ct-d').textContent = bk.week ? 'Par semaine complète (lundi → dimanche)' : 'Par jour';
+    V.line(document.getElementById('ch-title'), {
+      months: bk.list.map((x) => x.key), series, yFmt: R.intC, yTip: R.int, h: 260,
+      xFmt: (k) => (P.L > 400 ? mY(k) : dShort(k)),
+      tipFmt: (k) => (bk.week ? `Semaine du ${dLong(k)}` : dLong(k)),
+      extra: (i) => partialNote(bk, bk.list[i], bucketSum(t, bk.list[i])),
+      label: `Streams de ${t.label}`,
+    });
+    document.getElementById('tpick').onchange = (ev) => { S.track = ev.target.value; render(); };
+  }
+
+  function renderCompare(view, P) {
+    const bk = buckets(P);
+    const rows = M.tracks.map((t) => ({ t, s: sumR(t, P.a, P.b).s })).filter((r) => r.s > 0).sort((a, b) => b.s - a.s);
+    view.innerHTML = `
+      <div class="card"><div class="card-h"><div><div class="card-t">Total catalogue</div><div class="card-d">${bk.week ? 'Par semaine complète' : 'Par jour'}</div></div></div><div class="chart" id="ch-ctot"></div></div>
+      <div class="card"><div class="card-h"><div><div class="card-t">Titres</div><div class="card-d">${rows.length} titres avec des streams sur la période, classés par volume</div></div></div><div id="ch-lines"></div></div>`;
+    V.line(document.getElementById('ch-ctot'), {
+      months: bk.list.map((x) => x.key),
+      series: [{ name: 'Streams', color: C.aqua, values: bk.list.map((x) => plot(bk, x, sumTot(x.a, x.b))) }],
+      yFmt: R.intC, yTip: R.int, h: 170,
+      extra: (i) => partialNote(bk, bk.list[i], sumTot(bk.list[i].a, bk.list[i].b)),
+      xFmt: (k) => (P.L > 400 ? mY(k) : dShort(k)), tipFmt: (k) => (bk.week ? `Semaine du ${dLong(k)}` : dLong(k)),
+      label: 'Total catalogue',
+    });
+    const pre = rows.findIndex((r) => r.t.id === S.track);
+    V.lines(document.getElementById('ch-lines'), {
+      months: bk.list.map((x) => x.key),
+      rows: rows.map((r) => ({ label: r.t.label, values: bk.list.map((x) => plot(bk, x, bucketSum(r.t, x))), total: r.s })),
+      yFmt: R.intC, yTip: R.int, totalFmt: R.intC, h: 300,
+      xFmt: (k) => (P.L > 400 ? mY(k) : dShort(k)), tipFmt: (k) => (bk.week ? `Semaine du ${dLong(k)}` : dLong(k)),
+      selected: pre > 2 ? [0, 1, pre] : [0, 1, 2],
+    });
+  }
+
+  window.addEventListener('hashchange', () => { if (M) render(); });
+  start();
+})();
+</script>
+</body>
+</html>

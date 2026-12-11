@@ -108,6 +108,15 @@ Hors site : le dossier `jobs/` et `.github/` sont exclus du déploiement Vercel 
 - **Diagnostic** : `/api/royalties?health=1` (sans clé, aucun montant) → état du token, de la clé, nombre de projets et d'écarts.
 - **Cache** : 10 min par instance. Bouton ↻ = relecture immédiate d'Airtable.
 
+## Cockpit streams
+
+- **Page** : `/streams/` (onglets Catalogue · Titre · Comparer, période 7 j / 28 j / 90 j / 12 mois / année / tout / dates libres). Même clé que le cockpit royalties (`ROYALTIES_ADMIN_KEY`, gardée dans le navigateur).
+- **Source** : base Airtable *ERA - Reporting* (`appN4SidhnDG2xGPc`), tables Tracks et Songs, par field ID. Le périmètre = les titres de Tracks : un titre absent de Tracks n'apparaît pas.
+- **Cache** : instantané privé dans Vercel Blob (store `era-streams-cockpit`, `streams/snapshot.json`). Construction complète (≈ 1 min, 16 tranches de dates en parallèle sous la limite Airtable de 5 req/s) s'il n'existe pas ou une fois par semaine ; sinon mise à jour incrémentale (lignes modifiées depuis la dernière lecture, `LAST_MODIFIED_TIME()`) dès qu'il a plus de 15 min. Cron Vercel quotidien 08:40 UTC (`/api/streams-cockpit/?refresh=1`, sans chiffres, ignoré s'il a moins de 10 min).
+- **Règles** : un jour sans `daily_streams` reste vide (jamais 0) ; en vue semaine, les semaines incomplètes du bord de période sortent de la courbe (valeur dans l'infobulle). Dernier jour affiché = dernier jour complet (relevé Make J-2). Tendances au dernier jour : Monte / Baisse = 28 j vs 28 j précédents à ±10 % ; Reprise soudaine / Décroche = 7 derniers jours vs les 4 semaines d'avant à ±30 % ; sous 10 streams/jour = faible volume ; moins de 8 semaines de données = récent. Cumul = compteur public Spotify (playcount_public), sinon total_streams.
+- **Variables Vercel** : `AIRTABLE_TOKEN` (ou `STREAMS_AIRTABLE_TOKEN`) avec lecture sur `appN4SidhnDG2xGPc` · `BLOB_READ_WRITE_TOKEN` (créée par le store) · `ROYALTIES_ADMIN_KEY`.
+- **Diagnostic** : `/api/streams-cockpit/?health=1` (aucun chiffre de streams) → accès Airtable, store, date et taille de l'instantané.
+
 ## Guideline design
 
 Toute modification d'interface suit `CLAUDE.md` : le style maison ERA (thème sombre, Space Grotesk / JetBrains Mono, règles de graphiques de `royalties/viz.js`) prime sur l'apparence ; la skill **UI/UX Pro Max** (`.claude/skills/ui-ux-pro-max/`, MIT, vendorisée depuis github.com/nextlevelbuilder/ui-ux-pro-max-skill) prime sur l'usage : accessibilité, interactions, responsive, formulaires, choix des graphiques, check-list avant livraison. Recherche : `python3 .claude/skills/ui-ux-pro-max/scripts/search.py "<requête>" --domain ux`. Le dossier `.claude/` n'est pas publié sur Vercel.

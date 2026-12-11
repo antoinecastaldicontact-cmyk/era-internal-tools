@@ -96,12 +96,23 @@
     t.textContent = label || 'partiel';
   }
 
+  // SVG path of a series; a null value breaks the line (missing day, never drawn as 0).
+  function pathOf(values, xAt, y) {
+    let d = '', pen = false;
+    values.forEach((v, i) => {
+      if (v == null || !isFinite(v)) { pen = false; return; }
+      d += `${pen ? 'L' : 'M'}${xAt(i).toFixed(1)},${y(v).toFixed(1)}`;
+      pen = true;
+    });
+    return d || 'M0,0';
+  }
+
   // ---------- line chart (crosshair + tooltip) ----------
   // o: { months, series:[{name,color,values,dash}], yFmt, xFmt, h, shadeFrom, shadeLabel, markers:[{m,label}] }
   function line(el, o) {
     const draw = () => {
       const n = o.months.length;
-      const vals = o.series.flatMap((s) => s.values);
+      const vals = o.series.flatMap((s) => s.values).filter((v) => v != null && isFinite(v));
       const sc = niceScale(Math.max(0, ...vals), Math.min(0, ...vals));
       const f = frame(el, o, sc);
       const step = n > 1 ? f.iw / (n - 1) : f.iw;
@@ -115,7 +126,7 @@
         t.textContent = mk.label;
       }
       for (const s of o.series) {
-        const d = s.values.map((v, i) => `${i ? 'L' : 'M'}${xAt(i).toFixed(1)},${f.y(v).toFixed(1)}`).join('');
+        const d = pathOf(s.values, xAt, f.y);
         svg('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'stroke-dasharray': s.dash || '' }, f.s);
       }
       xLabels(f, o.months, xAt, o.xFmt);
@@ -130,9 +141,9 @@
         const i = Math.max(0, Math.min(n - 1, Math.round((mx - f.m.l) / (step || 1))));
         g.setAttribute('opacity', 1);
         vline.setAttribute('x1', xAt(i)); vline.setAttribute('x2', xAt(i));
-        o.series.forEach((s, k) => { dots[k].setAttribute('cx', xAt(i)); dots[k].setAttribute('cy', f.y(s.values[i])); });
+        o.series.forEach((s, k) => { const v = s.values[i]; dots[k].setAttribute('cx', xAt(i)); dots[k].setAttribute('cy', v == null ? -99 : f.y(v)); });
         const partial = o.note ? o.note(i) : o.shadeFrom && o.months[i] > o.shadeFrom ? `<div class="tip-note">${esc(o.shadeLabel || 'partiel')}</div>` : '';
-        tipShow(`<div class="tip-h">${esc(o.tipFmt ? o.tipFmt(o.months[i]) : o.months[i])}</div>${o.series.map((s) => tipRow(s.color, s.name, o.yTip ? o.yTip(s.values[i]) : o.yFmt(s.values[i]), 'ln')).join('')}${o.extra ? o.extra(i) : ''}${partial}`, ev.clientX, ev.clientY);
+        tipShow(`<div class="tip-h">${esc(o.tipFmt ? o.tipFmt(o.months[i]) : o.months[i])}</div>${o.series.map((s) => tipRow(s.color, s.name, s.values[i] == null ? '—' : o.yTip ? o.yTip(s.values[i]) : o.yFmt(s.values[i]), 'ln')).join('')}${o.extra ? o.extra(i) : ''}${partial}`, ev.clientX, ev.clientY);
       });
       hit.addEventListener('pointerleave', () => { g.setAttribute('opacity', 0); tipHide(); });
       el.innerHTML = (o.series.length > 1 ? legend(o.series.map((s) => ({ ...s, mark: 'ln' }))) : '');
@@ -313,12 +324,12 @@
     };
     const draw = () => {
       const n = o.months.length;
-      const sc = niceScale(Math.max(0, ...o.rows.flatMap((r) => r.values)));
+      const sc = niceScale(Math.max(0, ...o.rows.flatMap((r) => r.values).filter((v) => v != null && isFinite(v))));
       const f = frame(box, o, sc);
       const step = n > 1 ? f.iw / (n - 1) : f.iw;
       const xAt = (i) => f.m.l + (n > 1 ? i * step : f.iw / 2);
       shade(f, o.months, o.shadeFrom, step, xAt, o.shadeLabel);
-      const path = (r) => r.values.map((v, i) => `${i ? 'L' : 'M'}${xAt(i).toFixed(1)},${f.y(v).toFixed(1)}`).join('');
+      const path = (r) => pathOf(r.values, xAt, f.y);
       // grey context first, then the selected and hovered rows on top
       o.rows.forEach((r, i) => {
         if (colorOf(i) || i === hot) return;
@@ -337,14 +348,15 @@
         const i = Math.max(0, Math.min(n - 1, Math.round((mx - f.m.l) / (step || 1))));
         // nearest line to the pointer at this month
         let best = 0, bd = Infinity;
-        o.rows.forEach((row, k) => { const d = Math.abs(f.y(row.values[i]) - my); if (d < bd) { bd = d; best = k; } });
+        o.rows.forEach((row, k) => { if (row.values[i] == null) return; const d = Math.abs(f.y(row.values[i]) - my); if (d < bd) { bd = d; best = k; } });
         g.setAttribute('opacity', 1);
         vline.setAttribute('x1', xAt(i)); vline.setAttribute('x2', xAt(i));
-        dot.setAttribute('cx', xAt(i)); dot.setAttribute('cy', f.y(o.rows[best].values[i]));
+        dot.setAttribute('cx', xAt(i)); dot.setAttribute('cy', o.rows[best].values[i] == null ? -99 : f.y(o.rows[best].values[i]));
         dot.setAttribute('fill', colorOf(best) || C.ink);
-        const others = sel.filter((k) => k !== best).map((k) => tipRow(colorOf(k), o.rows[k].label, (o.yTip || o.yFmt)(o.rows[k].values[i]), 'ln')).join('');
+        const fmtV = (v) => (v == null ? '—' : (o.yTip || o.yFmt)(v));
+        const others = sel.filter((k) => k !== best).map((k) => tipRow(colorOf(k), o.rows[k].label, fmtV(o.rows[k].values[i]), 'ln')).join('');
         const partial = o.shadeFrom && o.months[i] > o.shadeFrom ? `<div class="tip-note">${esc(o.shadeLabel || 'partiel')}</div>` : '';
-        tipShow(`<div class="tip-h">${esc(o.tipFmt ? o.tipFmt(o.months[i]) : o.months[i])}</div>${tipRow(colorOf(best) || C.ink, o.rows[best].label, (o.yTip || o.yFmt)(o.rows[best].values[i]), 'ln')}${others}${partial}`, ev.clientX, ev.clientY);
+        tipShow(`<div class="tip-h">${esc(o.tipFmt ? o.tipFmt(o.months[i]) : o.months[i])}</div>${tipRow(colorOf(best) || C.ink, o.rows[best].label, fmtV(o.rows[best].values[i]), 'ln')}${others}${partial}`, ev.clientX, ev.clientY);
       });
       hit.addEventListener('pointerleave', () => { g.setAttribute('opacity', 0); tipHide(); });
       box.innerHTML = '';
