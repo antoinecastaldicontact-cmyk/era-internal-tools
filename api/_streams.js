@@ -145,7 +145,10 @@ function placeRow(byId, rec) {
   const t = trackId && byId.get(trackId);
   if (!t || !iso) return false;
   const d = dayNum(iso);
-  const daily = typeof f[F.s.daily] === 'number' ? f[F.s.daily] : null;
+  // A public counter at 0 is Spotify hiding it (under 1,000 plays): neither the counter nor a
+  // daily computed from it is a measure. Such a row counts as a day without value.
+  const masked = f[F.s.play] === 0 && f[F.s.source] === 'Make quotidien';
+  const daily = !masked && typeof f[F.s.daily] === 'number' ? f[F.s.daily] : null;
   if (t.d0 == null) { t.d0 = d; t.daily = [daily]; }
   else if (d < t.d0) { t.daily = [daily, ...new Array(t.d0 - d - 1).fill(undefined), ...t.daily]; t.d0 = d; }
   else {
@@ -154,7 +157,7 @@ function placeRow(byId, rec) {
     t.daily[i] = daily;
   }
   // Cumulative counter: the public Spotify counter (Make) first, else total_streams (S4A cumul).
-  const cum = typeof f[F.s.play] === 'number' ? f[F.s.play] : typeof f[F.s.total] === 'number' ? f[F.s.total] : null;
+  const cum = f[F.s.play] > 0 ? f[F.s.play] : f[F.s.total] > 0 ? f[F.s.total] : null;
   if (cum != null && (!t.total || iso >= t.total.date)) t.total = { date: iso, value: cum };
   return true;
 }
