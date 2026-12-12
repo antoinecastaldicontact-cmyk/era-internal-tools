@@ -61,7 +61,18 @@ export const ARCHIVE_RULES = [
       rec7icBnRwmFMOjP0: 'Menso - All The Time',
     },
   },
+  {
+    // 12/12/2026, décision d'Antoine : Airtable ne garde que les 90 derniers jours. Lecteurs vérifiés
+    // le 12/12 : relevé Make (J-2, J-3), revue du lundi (17 jours, gates jusqu'à J+24), tri ads
+    // (14 jours) ; aucune automatisation ni interface dans la base. Règle permanente : chaque jour,
+    // les lignes qui passent les 90 jours partent dans l'archive.
+    id: 'plus-de-90-jours',
+    why: 'Airtable garde les 90 derniers jours ; l\'historique complet vit dans l\'archive',
+    olderThanDays: 90,
+  },
 ];
+// Rows read per pass for an age rule: what the time budget can delete (10 per request, 4.5/s).
+const ARCHIVE_PASS_MAX = 6000;
 const FIRST_YEAR = 2023; // oldest rows: « Airtable avant 2024 », June 2023
 
 export const INCREMENTAL_AFTER_MS = 15 * 60 * 1000;
@@ -104,7 +115,8 @@ async function page(token, table, params) {
   throw err;
 }
 
-async function listAll(token, table, fields, formula) {
+// max: stop after that many records (the archive reads only what one pass can delete).
+async function listAll(token, table, fields, formula, max = Infinity) {
   const out = [];
   let offset;
   do {
@@ -114,7 +126,7 @@ async function listAll(token, table, fields, formula) {
     const d = await page(token, table, params);
     out.push(...d.records);
     offset = d.offset;
-  } while (offset);
+  } while (offset && out.length < max);
   return out;
 }
 
@@ -351,6 +363,32 @@ async function writeArchive(a) {
   });
 }
 
+// One archive pass at a time: two passes writing the archive file at once could drop each other's
+// rows after deleting them from Airtable. Best-effort lock in the Blob (write a token, read it back);
+// a lock older than 6 min is stale (a pass lasts at most 300 s).
+const LOCK_PATH = 'streams/archive.lock';
+export async function acquireArchiveLock() {
+  try {
+    const r = await get(LOCK_PATH, { access: 'private', useCache: false });
+    if (r && r.stream) {
+      const l = JSON.parse(await new Response(r.stream).text());
+      if (l && Date.now() - Date.parse(l.at) < 6 * 60 * 1000) return null;
+    }
+  } catch (e) { /* unreadable lock = no lock */ }
+  const token = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  await put(LOCK_PATH, JSON.stringify({ token, at: new Date().toISOString() }), {
+    access: 'private', addRandomSuffix: false, allowOverwrite: true, contentType: 'application/json', cacheControlMaxAge: 60,
+  });
+  const r = await get(LOCK_PATH, { access: 'private', useCache: false });
+  const l = r && r.stream ? JSON.parse(await new Response(r.stream).text()) : null;
+  return l && l.token === token ? token : null;
+}
+export async function releaseArchiveLock() {
+  await put(LOCK_PATH, JSON.stringify({ token: null, at: '1970-01-01T00:00:00.000Z' }), {
+    access: 'private', addRandomSuffix: false, allowOverwrite: true, contentType: 'application/json', cacheControlMaxAge: 60,
+  });
+}
+
 const formulaString = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
 // One pass of the pending rules: read the matching Airtable rows, add them to the archive, read
@@ -363,17 +401,27 @@ export async function archiveStep(token, { deadline = Date.now() + 120000, io = 
   if (!pending.length) return null;
 
   const found = [];
+  const seen = new Set();
+  let cutoff = null;
   for (const rule of pending) {
-    const byName = Object.values(rule.tracks).map((n) => `FIND(${formulaString(n)},ARRAYJOIN({Track}))>0`);
-    const formula = `AND({source}=${formulaString(rule.source)},OR(${byName.join(',')}))`;
-    const recs = (await listAll(token, T.songs, SONG_FIELDS, formula)).filter((rec) => {
-      const f = rec.fields || {};
-      const t = Array.isArray(f[F.s.track]) ? f[F.s.track][0] : null;
-      const counter = typeof f[F.s.play] === 'number' && f[F.s.play] > 0;
-      return t && rule.tracks[t] && f[F.s.source] === rule.source && !counter;
-    });
-    if (!recs.length) done[rule.id] = new Date().toISOString();
-    found.push(...recs);
+    let recs;
+    if (rule.olderThanDays) {
+      // Permanent rule, never marked done. The cutoff is a plain date, checked again on every row.
+      cutoff = isoOf(dayNum(todayParis()) - rule.olderThanDays);
+      recs = (await listAll(token, T.songs, SONG_FIELDS, `IS_BEFORE({Date},'${cutoff}')`, ARCHIVE_PASS_MAX))
+        .filter((rec) => { const d = (rec.fields || {})[F.s.date]; return d && d < cutoff; });
+    } else {
+      const byName = Object.values(rule.tracks).map((n) => `FIND(${formulaString(n)},ARRAYJOIN({Track}))>0`);
+      const formula = `AND({source}=${formulaString(rule.source)},OR(${byName.join(',')}))`;
+      recs = (await listAll(token, T.songs, SONG_FIELDS, formula)).filter((rec) => {
+        const f = rec.fields || {};
+        const t = Array.isArray(f[F.s.track]) ? f[F.s.track][0] : null;
+        const counter = typeof f[F.s.play] === 'number' && f[F.s.play] > 0;
+        return t && rule.tracks[t] && f[F.s.source] === rule.source && !counter;
+      });
+      if (!recs.length) done[rule.id] = new Date().toISOString();
+    }
+    for (const rec of recs) if (!seen.has(rec.id)) { seen.add(rec.id); found.push(rec); }
   }
 
   const rows = new Map(archive.rows.map((r) => [r[0], r]));
@@ -391,7 +439,7 @@ export async function archiveStep(token, { deadline = Date.now() + 120000, io = 
     error = String(e.message || e);
   }
   return {
-    rules: pending.map((r) => r.id), done: Object.keys(done), archivedRows: saved.size,
+    rules: pending.map((r) => r.id), done: Object.keys(done), cutoff, archivedRows: saved.size,
     foundInAirtable: found.length, notSaved: found.length - toDelete.length, deleted,
     remaining: toDelete.length - deleted, error,
   };

@@ -8,7 +8,7 @@
 // Never cached at the CDN: the data response depends on a header, not on the URL.
 
 import { waitUntil } from '@vercel/functions';
-import { freshSnapshot, needsFull, buildFullArchived, writeSnapshot, readSnapshot, archiveStep, ping, summary, tokenOf } from './_streams.js';
+import { freshSnapshot, needsFull, buildFullArchived, writeSnapshot, readSnapshot, archiveStep, acquireArchiveLock, releaseArchiveLock, ping, summary, tokenOf } from './_streams.js';
 import { safeEqual } from './_royalties.js';
 
 const errCode = (e) => (e && (e.status === 403 || e.status === 404) ? 'no_access_to_base' : e && e.status === 401 ? 'invalid_token' : 'airtable_error');
@@ -49,10 +49,16 @@ export default async function handler(req, res) {
       // with what is left of the 300 s budget. Rows already read stay in the snapshot.
       let archive = null;
       if (did !== 'none') {
-        try {
-          archive = await archiveStep(token, { deadline: startedAt + 250000 });
-        } catch (e) {
-          archive = { error: String(e.message || e) };
+        const lock = await acquireArchiveLock().catch(() => null);
+        if (!lock) archive = { skipped: 'another_pass_running' };
+        else {
+          try {
+            archive = await archiveStep(token, { deadline: startedAt + 250000 });
+          } catch (e) {
+            archive = { error: String(e.message || e) };
+          } finally {
+            await releaseArchiveLock().catch(() => {});
+          }
         }
       }
       return res.status(200).json({ did, error, ...summary(snap), archive });
