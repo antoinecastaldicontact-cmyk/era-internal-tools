@@ -33,7 +33,10 @@ const F = {
 const SONG_FIELDS = Object.values(F.s);
 const BLOB_PATH = 'streams/snapshot.json';
 const ARCHIVE_PATH = 'streams/archive.json';
-const VERSION = 1;
+// 2: a missing daily no longer erases a known one (archive under live rows). Bumping it forces
+// one full rebuild.
+const VERSION = 2;
+const ARCHIVE_VERSION = 1;
 
 // Rows to move from Airtable to the archive. A rule runs at each daily refresh until no Airtable
 // row matches it any more, then it is marked done in the archive file. A row is deleted from
@@ -204,7 +207,9 @@ function placeRow(byId, rec) {
   else {
     const i = d - t.d0;
     while (t.daily.length < i) t.daily.push(undefined);
-    t.daily[i] = daily;
+    // A row without daily never erases a daily already known for that day (e.g. a Make row
+    // created over an archived S4A day): empty means « not read », not « zero ».
+    if (daily != null || typeof t.daily[i] !== 'number') t.daily[i] = daily;
   }
   // Cumulative counter: the public Spotify counter (Make) first, else total_streams (S4A cumul).
   const cum = f[F.s.play] > 0 ? f[F.s.play] : f[F.s.total] > 0 ? f[F.s.total] : null;
@@ -327,13 +332,13 @@ function fromCompact([id, trackId, date, daily, total, play, source]) {
   return { id, fields };
 }
 
-const emptyArchive = () => ({ v: VERSION, updatedAt: null, done: {}, rows: [] });
+const emptyArchive = () => ({ v: ARCHIVE_VERSION, updatedAt: null, done: {}, rows: [] });
 
 export async function readArchive() {
   const r = await get(ARCHIVE_PATH, { access: 'private', useCache: false });
   if (!r || !r.stream) return emptyArchive();
   const a = JSON.parse(await new Response(r.stream).text());
-  if (!a || a.v !== VERSION || !Array.isArray(a.rows)) throw new Error('archive_unreadable');
+  if (!a || a.v !== ARCHIVE_VERSION || !Array.isArray(a.rows)) throw new Error('archive_unreadable');
   return { done: {}, ...a };
 }
 
@@ -369,7 +374,7 @@ export async function archiveStep(token, { deadline = Date.now() + 120000, io = 
 
   const rows = new Map(archive.rows.map((r) => [r[0], r]));
   for (const rec of found) rows.set(rec.id, compact(rec));
-  await io.write({ v: VERSION, updatedAt: new Date().toISOString(), done, rows: [...rows.values()] });
+  await io.write({ v: ARCHIVE_VERSION, updatedAt: new Date().toISOString(), done, rows: [...rows.values()] });
   const saved = new Set((await io.read()).rows.map((r) => r[0]));
   const toDelete = found.map((r) => r.id).filter((id) => saved.has(id));
 
