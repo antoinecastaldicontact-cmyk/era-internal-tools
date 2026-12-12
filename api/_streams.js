@@ -33,9 +33,9 @@ const F = {
 const SONG_FIELDS = Object.values(F.s);
 const BLOB_PATH = 'streams/snapshot.json';
 const ARCHIVE_PATH = 'streams/archive.json';
-// 2: a missing daily no longer erases a known one (archive under live rows). Bumping it forces
+// 3: rebuilt once from the archive after the 90-day rule (12/12/2026). Bumping it forces
 // one full rebuild.
-const VERSION = 2;
+const VERSION = 3;
 const ARCHIVE_VERSION = 1;
 
 // Rows to move from Airtable to the archive. A rule runs at each daily refresh until no Airtable
