@@ -41,11 +41,14 @@ const ARCHIVE_VERSION = 1;
 // Rows to move from Airtable to the archive. A rule runs at each daily refresh until no Airtable
 // row matches it any more, then it is marked done in the archive file. A row is deleted from
 // Airtable only after the archive written to the Blob has been read back with it.
-// The formula selects by title name and source; the record IDs below are checked again on every
-// row, so a renamed title is simply skipped (nothing archived), never mismatched.
+// The formula looks for the title name inside the link text (Airtable wraps a name holding a comma
+// in quotes, so an equality test misses it); the record IDs below are checked again on every row,
+// so a homonym or a renamed title is skipped, never mismatched.
+// A row carrying the public counter (playcount_public) stays: Make computes the next daily from it.
 export const ARCHIVE_RULES = [
   {
-    id: '2026-12-12-petits-titres-avant-2024',
+    // « -b » : the first pass (12/12) missed Summer 80 (name with a comma) and closed the rule.
+    id: '2026-12-12-petits-titres-avant-2024-b',
     why: 'Base au plafond Airtable : historique S4A (importé le 11/12/2026) des 7 plus petits titres sortis avant 2024',
     source: 'S4A export',
     tracks: {
@@ -361,12 +364,13 @@ export async function archiveStep(token, { deadline = Date.now() + 120000, io = 
 
   const found = [];
   for (const rule of pending) {
-    const byName = Object.values(rule.tracks).map((n) => `ARRAYJOIN({Track})=${formulaString(n)}`);
+    const byName = Object.values(rule.tracks).map((n) => `FIND(${formulaString(n)},ARRAYJOIN({Track}))>0`);
     const formula = `AND({source}=${formulaString(rule.source)},OR(${byName.join(',')}))`;
     const recs = (await listAll(token, T.songs, SONG_FIELDS, formula)).filter((rec) => {
       const f = rec.fields || {};
       const t = Array.isArray(f[F.s.track]) ? f[F.s.track][0] : null;
-      return t && rule.tracks[t] && f[F.s.source] === rule.source;
+      const counter = typeof f[F.s.play] === 'number' && f[F.s.play] > 0;
+      return t && rule.tracks[t] && f[F.s.source] === rule.source && !counter;
     });
     if (!recs.length) done[rule.id] = new Date().toISOString();
     found.push(...recs);
