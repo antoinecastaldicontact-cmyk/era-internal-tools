@@ -11,8 +11,13 @@
 // Field IDs, not names, so a renamed column never breaks the reading. Formulas need names:
 // {Date} is the only one used (date slices). A rename shows up as airtable_422 in health.
 //
+// Archive     : Songs rows moved out of Airtable (the base is capped at ~50,000 records) into a
+//                private Blob file. The cockpit keeps showing them: every full build lays the
+//                archive under the live rows. See ARCHIVE_RULES.
+//
 // Env vars (Vercel): AIRTABLE_TOKEN (or STREAMS_AIRTABLE_TOKEN) with data.records:read on
-// appN4SidhnDG2xGPc · BLOB_READ_WRITE_TOKEN (store era-streams-cockpit, private).
+// appN4SidhnDG2xGPc (data.records:write for the archive) · BLOB_READ_WRITE_TOKEN (store
+// era-streams-cockpit, private). No stream figure is ever written to the repo.
 
 import { get, put } from '@vercel/blob';
 
@@ -27,7 +32,30 @@ const F = {
 };
 const SONG_FIELDS = Object.values(F.s);
 const BLOB_PATH = 'streams/snapshot.json';
+const ARCHIVE_PATH = 'streams/archive.json';
 const VERSION = 1;
+
+// Rows to move from Airtable to the archive. A rule runs at each daily refresh until no Airtable
+// row matches it any more, then it is marked done in the archive file. A row is deleted from
+// Airtable only after the archive written to the Blob has been read back with it.
+// The formula selects by title name and source; the record IDs below are checked again on every
+// row, so a renamed title is simply skipped (nothing archived), never mismatched.
+export const ARCHIVE_RULES = [
+  {
+    id: '2026-12-12-petits-titres-avant-2024',
+    why: 'Base au plafond Airtable : historique S4A (importé le 11/12/2026) des 7 plus petits titres sortis avant 2024',
+    source: 'S4A export',
+    tracks: {
+      recFEU8NDBzqtj6Mg: 'Menso, Soown - Summer 80',
+      recy4ftpu4wea4xEF: 'Jon Norris - Midas Touch',
+      reclH1ndprQP2DBuM: 'Jon Norris - One Touch',
+      receB9bDW63Bv6jmG: "Jamy Nox - Don't Give Up",
+      recsEOy90yzUPAyaY: 'Jamy Nox - Bizcochito',
+      recjwwYIqzy1exaTl: 'The Good Son - My Heart',
+      rec7icBnRwmFMOjP0: 'Menso - All The Time',
+    },
+  },
+];
 const FIRST_YEAR = 2023; // oldest rows: « Airtable avant 2024 », June 2023
 
 export const INCREMENTAL_AFTER_MS = 15 * 60 * 1000;
@@ -82,6 +110,28 @@ async function listAll(token, table, fields, formula) {
     offset = d.offset;
   } while (offset);
   return out;
+}
+
+// Deletes up to 10 Songs records (Airtable limit per request). Returns how many were deleted.
+async function deleteSongs(token, ids) {
+  const url = new URL(`https://api.airtable.com/v0/${BASE}/${T.songs}`);
+  for (const id of ids) url.searchParams.append('records[]', id);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await slot();
+    const r = await fetch(url, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    if (r.status === 429) { await sleep(30500); continue; }
+    if (r.status >= 500) { await sleep(1000 * (attempt + 1)); continue; }
+    if (!r.ok) {
+      const err = new Error(`airtable_delete_${r.status}`);
+      err.status = r.status;
+      throw err;
+    }
+    const d = await r.json();
+    return (d.records || []).filter((x) => x.deleted).length;
+  }
+  const err = new Error('airtable_retries');
+  err.status = 503;
+  throw err;
 }
 
 // Runs async jobs with at most n in flight.
@@ -186,18 +236,32 @@ function slices() {
   return out;
 }
 
-export async function buildFull(token) {
+// archive: the archive file (or null). Archived rows go in first, live rows on top: on the same
+// day the live Airtable row wins.
+export async function buildFull(token, archive = null) {
   const started = Date.now();
   const trackRecs = await listAll(token, T.tracks, Object.values(F.t));
   const parts = await pool(slices(), 4, (formula) => listAll(token, T.songs, SONG_FIELDS, formula));
   const byId = new Map(trackRecs.map((r) => [r.id, blankTrack(r)]));
+  const live = new Set();
+  for (const recs of parts) for (const rec of recs) live.add(rec.id);
+  let archived = 0;
+  for (const row of (archive && archive.rows) || []) {
+    if (live.has(row[0])) continue;
+    if (placeRow(byId, fromCompact(row))) archived++;
+  }
   let rows = 0, orphans = 0;
   for (const recs of parts) for (const rec of recs) { rows++; if (!placeRow(byId, rec)) orphans++; }
   const now = new Date().toISOString();
   return finish({
     v: VERSION, builtAt: now, fullAt: now, mode: 'full', buildMs: Date.now() - started,
-    rows, orphans, tracks: [...byId.values()],
+    rows, archived, orphans, tracks: [...byId.values()],
   });
+}
+
+// Full build with the archive read from the Blob.
+export async function buildFullArchived(token) {
+  return buildFull(token, await readArchive());
 }
 
 export async function buildIncremental(token, snap) {
@@ -243,12 +307,93 @@ export async function writeSnapshot(snap) {
   });
 }
 
+// ---------- archive ----------
+// File: { v, updatedAt, done: { ruleId: iso }, rows: [[id, trackId, date, daily, total, play, source]] }
+// Same fields as a Songs row, by position, nulls kept as nulls.
+
+const compact = (rec) => {
+  const f = rec.fields || {};
+  const n = (v) => (typeof v === 'number' ? v : null);
+  return [rec.id, Array.isArray(f[F.s.track]) ? f[F.s.track][0] : null, f[F.s.date] || null,
+    n(f[F.s.daily]), n(f[F.s.total]), n(f[F.s.play]), f[F.s.source] || null];
+};
+
+function fromCompact([id, trackId, date, daily, total, play, source]) {
+  const fields = { [F.s.track]: trackId ? [trackId] : undefined, [F.s.date]: date || undefined };
+  if (daily != null) fields[F.s.daily] = daily;
+  if (total != null) fields[F.s.total] = total;
+  if (play != null) fields[F.s.play] = play;
+  if (source) fields[F.s.source] = source;
+  return { id, fields };
+}
+
+const emptyArchive = () => ({ v: VERSION, updatedAt: null, done: {}, rows: [] });
+
+export async function readArchive() {
+  const r = await get(ARCHIVE_PATH, { access: 'private', useCache: false });
+  if (!r || !r.stream) return emptyArchive();
+  const a = JSON.parse(await new Response(r.stream).text());
+  if (!a || a.v !== VERSION || !Array.isArray(a.rows)) throw new Error('archive_unreadable');
+  return { done: {}, ...a };
+}
+
+async function writeArchive(a) {
+  await put(ARCHIVE_PATH, JSON.stringify(a), {
+    access: 'private', addRandomSuffix: false, allowOverwrite: true, contentType: 'application/json', cacheControlMaxAge: 60,
+  });
+}
+
+const formulaString = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
+// One pass of the pending rules: read the matching Airtable rows, add them to the archive, read
+// the archive back, then delete from Airtable only the rows found in it, 10 per request, until
+// the deadline. The next pass picks up what is left. Counts only, never a stream figure.
+export async function archiveStep(token, { deadline = Date.now() + 120000, io = { read: readArchive, write: writeArchive } } = {}) {
+  const archive = await io.read();
+  const done = { ...(archive.done || {}) };
+  const pending = ARCHIVE_RULES.filter((r) => !done[r.id]);
+  if (!pending.length) return null;
+
+  const found = [];
+  for (const rule of pending) {
+    const byName = Object.values(rule.tracks).map((n) => `ARRAYJOIN({Track})=${formulaString(n)}`);
+    const formula = `AND({source}=${formulaString(rule.source)},OR(${byName.join(',')}))`;
+    const recs = (await listAll(token, T.songs, SONG_FIELDS, formula)).filter((rec) => {
+      const f = rec.fields || {};
+      const t = Array.isArray(f[F.s.track]) ? f[F.s.track][0] : null;
+      return t && rule.tracks[t] && f[F.s.source] === rule.source;
+    });
+    if (!recs.length) done[rule.id] = new Date().toISOString();
+    found.push(...recs);
+  }
+
+  const rows = new Map(archive.rows.map((r) => [r[0], r]));
+  for (const rec of found) rows.set(rec.id, compact(rec));
+  await io.write({ v: VERSION, updatedAt: new Date().toISOString(), done, rows: [...rows.values()] });
+  const saved = new Set((await io.read()).rows.map((r) => r[0]));
+  const toDelete = found.map((r) => r.id).filter((id) => saved.has(id));
+
+  let deleted = 0, error = null;
+  try {
+    for (let i = 0; i < toDelete.length && Date.now() < deadline; i += 10) {
+      deleted += await deleteSongs(token, toDelete.slice(i, i + 10));
+    }
+  } catch (e) {
+    error = String(e.message || e);
+  }
+  return {
+    rules: pending.map((r) => r.id), done: Object.keys(done), archivedRows: saved.size,
+    foundInAirtable: found.length, notSaved: found.length - toDelete.length, deleted,
+    remaining: toDelete.length - deleted, error,
+  };
+}
+
 // Snapshot as fresh as the rules allow. Returns { snap, did, error }.
 //   did: 'none' | 'full' | 'incremental' | 'stale' (refresh failed, older snapshot served)
 export async function freshSnapshot(token, { forceFull = false, minAgeMs = INCREMENTAL_AFTER_MS } = {}) {
   let snap = forceFull ? null : await readSnapshot();
   if (!snap) {
-    snap = await buildFull(token);
+    snap = await buildFullArchived(token);
     await writeSnapshot(snap);
     return { snap, did: 'full' };
   }
@@ -279,7 +424,7 @@ export function summary(snap) {
   return {
     builtAt: snap.builtAt, fullAt: snap.fullAt, mode: snap.mode, buildMs: snap.buildMs,
     tracks: snap.tracks.length, tracksWithData: snap.tracks.filter((t) => t.d0 != null).length,
-    rows: snap.rows, orphans: snap.orphans, trackDays: days, firstDay: first, lastDay: last,
+    rows: snap.rows, archived: snap.archived || 0, orphans: snap.orphans, trackDays: days, firstDay: first, lastDay: last,
     missingDaily: snap.tracks.reduce((s, t) => s + t.daily.filter((v) => v == null).length, 0),
   };
 }
