@@ -5,3 +5,5 @@ tools/
 # Instructions et skills Claude : jamais publiés sur le site.
 .claude/
 CLAUDE.md
+# Outils archivés : gardés dans le repo, jamais publiés.
+_archive/

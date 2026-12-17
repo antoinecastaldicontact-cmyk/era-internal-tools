@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ERA · Renfo running</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Style maison ERA (thème sombre). Colonne unique, fiche = schéma à gauche + consignes + saisie à droite. */
+:root{color-scheme:dark;--bg:#050507;--surface:#0c0c10;--ink:#e8e8f0;--muted:#7878a0;--line:#1e1e2a;--accent:#6c63ff;--accent-ink:#fff;--warn:#fab219;--crit:#d03b3b;--good:#0ca30c;
+--display:"Space Grotesk",system-ui,sans-serif;--body:"Space Grotesk",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.5 var(--body)}
+.wrap{max-width:860px;margin:0 auto;padding:20px 16px 56px;display:flex;flex-direction:column;gap:18px}
+h1,h2,h3{font-family:var(--display);margin:0;text-wrap:balance}
+.back{font:500 12px var(--mono);color:var(--muted);text-decoration:none;letter-spacing:.04em}
+button,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+header h1{font-size:30px;font-weight:700;letter-spacing:-.01em}
+header p{margin:4px 0 0;color:var(--muted);max-width:62ch}
+.rule{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:6px;padding:12px 14px}
+.rule h2{font-size:15px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--warn)}
+.rule ul{margin:6px 0 0;padding-left:18px}
+.rule li{margin:2px 0}
+.phase{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.phase span{color:var(--muted);font-size:13px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:transparent;padding:6px 12px;cursor:pointer;font-weight:500}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+</style>
+<header>
+  <a class="back" href="/">← ERA · Internal Tools</a>
+  <h1>Renfo running</h1>
+  <p>Trois séances, un schéma animé par mouvement, tes reps et charges, et un résumé prêt pour Strava. Bloc de 6 semaines jusqu'aux Foulées de Vincennes, le 31 janvier.</p>
+</header>
+
+<section class="rule" aria-labelledby="rule-h">
+  <h2 id="rule-h">Règle du pied, avant chaque séance</h2>
+  <ul>
+    <li>Gêne à 3/10 ou plus pendant un exercice : tu arrêtes cet exercice.</li>
+    <li>Gêne encore présente le lendemain matin : tu retires une série partout à la séance suivante.</li>
+    <li>Douleur précise sur l'os quand tu appuies dessus, ou à chaque appui en courant : arrêt des sauts et de la course, et rendez-vous kiné ou médecin du sport.</li>
+    <li>Les sauts (phase 2) démarrent après 14 jours consécutifs à 0/10.</li>
+  </ul>
+  <div class="phase">
+    <span>Phase en cours</span>
+    <div class="seg" role="group" aria-label="Phase">
+      <button type="button" id="phase-1" data-phase="1">1 · sans impact</button>
+      <button type="button" id="phase-2" data-phase="2">2 · avec sauts</button>
+    </div>
+  </div>
+</section>
+
+<style>
+.tabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.tabs button{border:0;background:transparent;padding:9px 12px;cursor:pointer;font-family:var(--display);font-weight:600;font-size:16px;color:var(--muted);border-bottom:3px solid transparent;margin-bottom:-1px}
+.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
+.intro{color:var(--muted);margin:0;max-width:65ch}
+.intro b{color:var(--ink);font-weight:600}
+.cards{display:flex;flex-direction:column;gap:12px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px;display:grid;grid-template-columns:200px 1fr;gap:16px}
+.fig{background:#13131a;border-radius:6px;aspect-ratio:1/1;width:100%;align-self:start}
+.fig svg{display:block;width:100%;height:100%}
+.card h3{font-size:19px;font-weight:700}
+.dose{display:inline-block;margin:4px 0 8px;padding:2px 8px;border-radius:4px;background:var(--accent);color:var(--accent-ink);font-weight:600;font-size:13px;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;margin-left:6px;padding:2px 8px;border-radius:4px;border:1px solid var(--warn);color:var(--warn);font-size:12px;font-weight:600}
+dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 10px}
+dt{color:var(--muted);font-size:13px;padding-top:1px;white-space:nowrap}
+dd{margin:0}
+dd.err{color:#ef8a8a}
+.sets{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+.set{display:flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:6px;padding:3px 6px;background:var(--bg)}
+.set b{font-size:12px;color:var(--muted);font-weight:500;min-width:14px}
+.set input{width:46px;border:0;background:transparent;text-align:right;padding:3px 2px;font-variant-numeric:tabular-nums}
+.set span{font-size:12px;color:var(--muted)}
+.demo{margin-left:auto;font-size:13px;color:var(--accent);font-weight:500}
+@media (max-width:560px){.card{grid-template-columns:1fr}.fig{max-width:220px}}
+</style>
+<nav class="tabs" role="tablist" aria-label="Séances" id="tabs"></nav>
+<p class="intro" id="intro"></p>
+<div class="cards" id="cards"></div>
+
+<style>
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.panel h2{font-size:19px;font-weight:700}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.fields label{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--muted)}
+.fields input,.panel textarea{border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:7px 9px;color:var(--ink);font-variant-numeric:tabular-nums}
+.panel textarea{width:100%;min-height:150px;font:13px/1.45 var(--mono);resize:vertical}
+.alert{display:none;border:1px solid var(--crit);color:var(--crit);border-radius:6px;padding:8px 10px;font-weight:500}
+.alert.on{display:block}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btn{border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);border-radius:6px;padding:8px 14px;font-weight:600;cursor:pointer}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.btn:disabled{opacity:.5;cursor:default}
+.note{color:var(--muted);font-size:13px;margin:0}
+#copied{font-size:13px;color:var(--good);font-weight:500}
+</style>
+<section class="panel" aria-labelledby="fin-h">
+  <h2 id="fin-h">Fin de séance</h2>
+  <div class="fields" id="fields"></div>
+  <div class="alert" id="alert">Gêne au pied à 3/10 ou plus : pas de sauts ni de séance pied avant 48 h, et applique la règle du pied ci-dessus.</div>
+  <label class="note" for="summary">Résumé pour Strava (titre sur la première ligne, description ensuite)</label>
+  <textarea id="summary" readonly></textarea>
+  <div class="row">
+    <button type="button" class="btn ghost" id="copy">Copier le résumé</button>
+    <button type="button" class="btn" id="send">Envoyer sur Strava</button>
+    <button type="button" class="btn ghost" id="reset">Nouvelle séance</button>
+    <span id="copied" role="status"></span>
+  </div>
+  <div class="fields"><label>Clé admin (gardée sur cet appareil)<input id="admin-key" type="password" autocomplete="off" placeholder="la même que les cockpits"></label></div>
+  <p class="note" id="strava-state">Vérification de la liaison Strava…</p>
+  <p class="note">« Nouvelle séance » vide les cases et garde tes derniers chiffres en gris comme repère. « Envoyer sur Strava » crée une activité manuelle : la première ligne du résumé devient le titre, le reste la description. L'heure de début est calculée à partir de la durée.</p>
+</section>
+
+<style>
+.week{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0}
+.week dt{font-weight:600;color:var(--ink);font-size:15px}
+</style>
+<section class="panel" aria-labelledby="week-h">
+  <h2 id="week-h">Où placer les séances</h2>
+  <dl class="week">
+    <dt>Séance B · pied</dt><dd>Priorité 1. Un jour de footing facile, ou juste après le footing.</dd>
+    <dt>Séance A · jambes</dt><dd>Priorité 2. Le soir d'une séance de qualité, ou le lendemain. Jamais la veille d'un fractionné.</dd>
+    <dt>Séance C · haut</dt><dd>Priorité 3. N'importe quel jour, elle ne fatigue pas les jambes.</dd>
+    <dt>Semaines 1 et 2</dt><dd>Charges faciles : tu finis chaque série avec 3 reps en réserve. Tu apprends les mouvements.</dd>
+    <dt>Semaines 3 à 5</dt><dd>Tu montes les charges de 2,5 à 5 kg quand toutes les séries sont propres, avec 2 reps en réserve.</dd>
+    <dt>Semaine de course</dt><dd>Dernière séance A au plus tard le 21 janvier. Du 25 au 31 : une séance B allégée, rien d'autre.</dd>
+  </dl>
+</section>
+
+</div>
+<script>
+const DATA={
+A:{tab:"A · Jambes",title:"Séance A · Force et explosivité des jambes",intro:"<b>45 min, en salle, chaussures plates.</b> Échauffement : 5 min de vélo ou de corde, puis une série légère du premier exercice. Repos : 2 min sur les exercices à la barre, 1 min sur le reste.",
+ ex:[
+ {id:"a-stepup",n:"Step-up knee drive explosif",dose:"3 × 6 par jambe",sets:3,unit:"kg",q:"step up knee drive runners",
+  dep:"Un pied à plat sur le box (30 à 40 cm), buste légèrement penché vers l'avant.",mov:"Pousse fort dans le talon et le milieu du pied, monte le genou libre à hauteur de hanche, redescends en 3 secondes.",err:"Pousser avec la jambe restée au sol. Elle ne doit servir à rien.",sens:"Fessier et cuisse de la jambe posée sur le box.",
+  props:[{t:"box",x:62,y:90,w:34,h:18}],
+  a:{head:[62,20],sh:[60,31],el:[52,44],ha:[60,54],hip:[54,60],k1:[74,66],a1:[70,88],t1:[80,90],k2:[50,84],a2:[44,106],t2:[54,108]},
+  b:{head:[72,1],sh:[71,12],el:[64,26],ha:[76,30],hip:[70,42],k1:[70,66],a1:[70,88],t1:[80,90],k2:[88,40],a2:[86,62],t2:[95,66]}},
+ {id:"a-pogo",phase:2,n:"Pogo jumps",dose:"3 × 10, repos 60 s",sets:3,unit:"",q:"pogo jumps technique running",
+  dep:"Debout, pieds largeur de bassin, genoux presque tendus.",mov:"Petits rebonds rapides sur l'avant-pied. Le contact au sol est bref, les chevilles font ressort, les genoux bougent à peine.",err:"Plier les genoux pour sauter haut. On cherche un contact court, pas de la hauteur.",sens:"Mollets et tendons d'Achille qui renvoient. Aucune douleur sous l'avant-pied.",
+  a:{head:[60,17],sh:[60,28],el:[58,43],ha:[64,56],hip:[60,58],k1:[62,82],a1:[60,106],t1:[70,108],k2:[60,82],a2:[58,106],t2:[68,108]},
+  b:{head:[60,7],sh:[60,18],el:[58,33],ha:[64,46],hip:[60,48],k1:[61,72],a1:[60,94],t1:[66,103],k2:[59,72],a2:[58,94],t2:[64,103]}},
+ {id:"a-boxsquat",n:"Box squat à la barre",dose:"3 × 6",sets:3,unit:"kg",q:"box squat technique barre",
+  dep:"Barre sur le haut du dos, pieds un peu plus larges que le bassin, box derrière toi à hauteur de genou.",mov:"Recule les fesses jusqu'à toucher le box sans t'y asseoir, puis remonte le plus vite possible.",err:"Genoux qui rentrent vers l'intérieur ou talons qui décollent.",sens:"Cuisses et fessiers. Le dos reste droit et gainé.",
+  props:[{t:"box",x:24,y:82,w:24,h:26},{t:"bar",at:"sh",dx:-3,dy:-2}],
+  a:{head:[61,17],sh:[60,28],el:[66,38],ha:[62,28],hip:[60,58],k1:[61,82],a1:[60,106],t1:[70,108],k2:[59,82],a2:[58,106],t2:[68,108]},
+  b:{head:[63,40],sh:[58,50],el:[64,60],ha:[60,50],hip:[44,78],k1:[67,80],a1:[60,106],t1:[70,108],k2:[65,80],a2:[58,106],t2:[68,108]}},
+ {id:"a-rdl",n:"Soulevé de terre roumain (RDL)",dose:"3 × 8",sets:3,unit:"kg",q:"soulevé de terre roumain technique",
+  dep:"Debout, barre contre les cuisses, genoux déverrouillés.",mov:"Recule les hanches, la barre glisse le long des jambes jusqu'à mi-tibia, dos plat. Remonte en serrant les fessiers.",err:"Arrondir le bas du dos ou plier les genoux comme un squat.",sens:"Étirement net à l'arrière des cuisses en bas.",
+  props:[{t:"bar",at:"ha"}],
+  a:{head:[60,17],sh:[60,28],el:[62,44],ha:[64,60],hip:[60,58],k1:[61,82],a1:[60,106],t1:[70,108],k2:[59,82],a2:[58,106],t2:[68,108]},
+  b:{head:[91,52],sh:[80,54],el:[80,69],ha:[80,84],hip:[50,60],k1:[60,84],a1:[60,106],t1:[70,108],k2:[58,84],a2:[58,106],t2:[68,108]}},
+ {id:"a-fente",n:"Fente arrière à la barre",dose:"3 × 6 par jambe",sets:3,unit:"kg",q:"fente arrière barre technique",
+  dep:"Debout, barre sur le haut du dos.",mov:"Recule une jambe, descends jusqu'à ce que le genou arrière frôle le sol, repousse avec la jambe avant.",err:"Genou avant qui part vers l'intérieur, buste qui s'écroule.",sens:"Fessier et cuisse de la jambe avant.",
+  props:[{t:"bar",at:"sh",dx:-3,dy:-2}],
+  a:{head:[61,17],sh:[60,28],el:[66,38],ha:[62,28],hip:[60,58],k1:[61,82],a1:[60,106],t1:[70,108],k2:[59,82],a2:[58,106],t2:[68,108]},
+  b:{head:[61,39],sh:[60,50],el:[66,60],ha:[62,50],hip:[58,80],k1:[72,84],a1:[72,106],t1:[82,108],k2:[48,104],a2:[30,100],t2:[28,108]}},
+ {id:"a-hipthrust",n:"Hip thrust à la barre",dose:"3 × 8, 1 s de pause en haut",sets:3,unit:"kg",q:"hip thrust barre technique",
+  dep:"Haut du dos contre un banc, barre sur le pli des hanches, pieds à plat, tibias verticaux en haut.",mov:"Monte le bassin jusqu'à aligner épaules, hanches et genoux. Menton rentré, côtes basses.",err:"Cambrer le bas du dos pour monter plus haut.",sens:"Fessiers, pas les lombaires.",
+  props:[{t:"box",x:12,y:80,w:26,h:28},{t:"bar",at:"hip",dy:-6}],
+  a:{head:[26,72],sh:[36,78],el:[48,88],ha:[58,94],hip:[58,98],k1:[80,82],a1:[86,106],t1:[96,108],k2:[78,82],a2:[84,106],t2:[94,108]},
+  b:{head:[25,75],sh:[36,78],el:[48,74],ha:[60,74],hip:[60,78],k1:[84,80],a1:[86,106],t1:[96,108],k2:[82,80],a2:[84,106],t2:[94,108]}},
+ {id:"a-copen",n:"Copenhagen (adducteurs)",dose:"3 × 20 s par côté",sets:3,unit:"s",noKg:true,q:"copenhagen plank technique",
+  dep:"Sur le côté, avant-bras au sol, genou de la jambe du dessus posé sur un banc.",mov:"Soulève le bassin et la jambe du dessous, corps en ligne droite, tiens.",err:"Bassin qui tombe ou qui part en arrière. Si c'est trop dur, pose le genou, pas la cheville.",sens:"Intérieur de la cuisse du dessus.",
+  props:[{t:"box",x:74,y:80,w:40,h:28}],
+  a:{head:[22,76],sh:[30,84],el:[30,106],ha:[42,106],hip:[60,96],k1:[84,78],a1:[102,76],t1:[108,72],k2:[82,100],a2:[100,102],t2:[106,98]},
+  b:{head:[22,74],sh:[30,84],el:[30,106],ha:[42,106],hip:[60,82],k1:[84,78],a1:[102,76],t1:[108,72],k2:[82,86],a2:[100,86],t2:[106,82]}}
+ ]},
+B:{tab:"B · Pied",title:"Séance B · Pied, mollet, cheville",intro:"<b>35 à 40 min, pieds nus.</b> Tout est lent et contrôlé. C'est la séance qui protège ton avant-pied : elle passe avant les deux autres si la semaine est chargée.",
+ ex:[
+ {id:"b-court",kind:"foot",n:"Pied court",dose:"3 × 8, tenir 5 s",sets:3,unit:"",q:"short foot exercise pied court",
+  dep:"Assis, puis debout quand c'est acquis. Pied à plat, orteils détendus.",mov:"Rapproche la base du gros orteil du talon sans griffer les orteils. La voûte monte, le pied se raccourcit.",err:"Recroqueviller les orteils. Ils restent longs et posés.",sens:"Une contraction sous la voûte, parfois une crampe au début."},
+ {id:"b-tibpost",kind:"foottop",n:"Tibial postérieur à l'élastique",dose:"3 × 15 par pied",sets:3,unit:"",q:"renforcement tibial postérieur élastique",
+  dep:"Assis, jambe croisée ou tendue, élastique autour de l'avant-pied et tenu sur le côté extérieur.",mov:"Amène la pointe du pied vers l'intérieur et vers le bas contre l'élastique, reviens en 3 secondes.",err:"Tourner toute la jambe depuis la hanche. Seule la cheville travaille.",sens:"L'intérieur du tibia, juste derrière l'os."},
+ {id:"b-orteil",kind:"foottoe",n:"Flexion du gros orteil à l'élastique",dose:"3 × 15 par pied",sets:3,unit:"",q:"big toe flexion band exercise",
+  dep:"Pied à plat, élastique sous le gros orteil, que tu tires vers le haut avec la main.",mov:"Écrase le gros orteil vers le sol contre l'élastique, relâche lentement.",err:"Soulever le talon ou crisper les autres orteils.",sens:"Sous le gros orteil et sous la voûte."},
+ {id:"b-iso",n:"Isométrie mollet debout",dose:"4 × 30 s, sur deux pieds",sets:4,unit:"kg",q:"isometric calf raise hold runners",
+  dep:"Debout dans le rack, barre sur le dos ou mains sur les montants. Démarre au poids du corps.",mov:"Monte à mi-hauteur sur les pointes et tiens, genoux tendus, chevilles droites.",err:"Chevilles qui roulent vers l'extérieur. Le poids reste sur le gros orteil.",sens:"Mollets qui chauffent. Aucune douleur sous l'avant-pied, sinon tu arrêtes.",tag:"Ajoute 10 kg quand 4 × 30 s passent à 0/10",
+  props:[{t:"bar",at:"sh",dx:-3,dy:-2}],
+  a:{head:[61,17],sh:[60,28],el:[66,38],ha:[62,28],hip:[60,58],k1:[60,82],a1:[60,106],t1:[70,108],k2:[58,82],a2:[58,106],t2:[68,108]},
+  b:{head:[62,10],sh:[61,21],el:[67,31],ha:[63,21],hip:[61,51],k1:[61,75],a1:[61,98],t1:[70,108],k2:[59,75],a2:[59,98],t2:[68,108]}},
+ {id:"b-soleaire",n:"Soléaire genou fléchi",dose:"3 × 10, descente en 3 s",sets:3,unit:"kg",q:"seated calf raise soleus dumbbell",
+  dep:"Assis sur le box, genou à 90°, haltère ou disque posé sur le genou, avant-pied sur un disque.",mov:"Monte le talon le plus haut possible, pause 1 seconde, redescends en 3 secondes.",err:"Rebondir en bas. Le mouvement est lent dans les deux sens.",sens:"Le bas du mollet, en profondeur.",
+  props:[{t:"box",x:22,y:82,w:28,h:26},{t:"db",at:"k1",dy:-6}],
+  a:{head:[43,39],sh:[42,50],el:[54,64],ha:[64,74],hip:[40,80],k1:[66,80],a1:[66,104],t1:[76,108],k2:[64,80],a2:[64,104],t2:[74,108]},
+  b:{head:[43,39],sh:[42,50],el:[54,62],ha:[64,70],hip:[40,80],k1:[66,74],a1:[66,97],t1:[76,108],k2:[64,80],a2:[64,104],t2:[74,108]}},
+ {id:"b-uni",n:"Mollet sur une jambe, sur marche",dose:"3 × 8 par jambe, descente en 3 s",sets:3,unit:"kg",q:"single leg calf raise step eccentric",
+  dep:"Avant-pied sur le bord d'un disque ou d'une marche, une main sur le rack pour l'équilibre.",mov:"Monte haut sur la pointe, redescends le talon sous le niveau de la marche en 3 secondes.",err:"S'aider de l'autre jambe ou tirer sur les bras.",sens:"Tout le mollet, étirement en bas.",
+  props:[{t:"box",x:56,y:98,w:40,h:10}],
+  a:{head:[58,7],sh:[57,18],el:[66,30],ha:[76,34],hip:[57,48],k1:[57,72],a1:[55,100],t1:[66,98],k2:[66,70],a2:[54,84],t2:[50,92]},
+  b:{head:[60,-5],sh:[59,6],el:[68,20],ha:[76,30],hip:[59,36],k1:[59,60],a1:[58,84],t1:[66,98],k2:[68,58],a2:[56,72],t2:[52,80]}},
+ {id:"b-tibant",n:"Tibial antérieur, dos au mur",dose:"3 × 15",sets:3,unit:"",q:"tibialis raise wall technique",
+  dep:"Dos et fesses contre un mur, pieds avancés d'une longueur de pied, jambes tendues.",mov:"Relève les pointes de pied le plus haut possible, talons au sol, redescends lentement.",err:"Décoller les fesses du mur. Plus les pieds sont loin, plus c'est dur.",sens:"L'avant du tibia qui brûle.",
+  props:[{t:"wall",x:28}],
+  a:{head:[35,19],sh:[33,30],el:[38,45],ha:[44,58],hip:[37,60],k1:[48,84],a1:[58,106],t1:[68,108],k2:[46,84],a2:[56,106],t2:[66,108]},
+  b:{head:[35,19],sh:[33,30],el:[38,45],ha:[44,58],hip:[37,60],k1:[48,84],a1:[58,106],t1:[66,96],k2:[46,84],a2:[56,106],t2:[64,96]}},
+ {id:"b-equil",n:"Équilibre sur un pied",dose:"3 × 45 s par pied",sets:3,unit:"s",noKg:true,q:"single leg balance runners barefoot",
+  dep:"Debout sur un pied, genou d'appui déverrouillé, genou libre à hauteur de hanche.",mov:"Tiens sans bouger. Quand c'est facile : yeux fermés, puis en balançant les bras comme en courant.",err:"Laisser la voûte s'écraser ou le bassin tomber du côté libre.",sens:"Le pied qui corrige en permanence, le fessier d'appui.",
+  a:{head:[60,17],sh:[60,28],el:[54,42],ha:[62,52],hip:[60,58],k1:[61,82],a1:[60,106],t1:[70,108],k2:[80,60],a2:[78,82],t2:[86,88]},
+  b:{head:[62,17],sh:[61,28],el:[66,42],ha:[74,50],hip:[60,58],k1:[61,82],a1:[60,106],t1:[70,108],k2:[80,58],a2:[79,80],t2:[87,86]}}
+ ]},
+C:{tab:"C · Haut du corps",title:"Séance C · Haut du corps et tronc",intro:"<b>35 à 40 min.</b> Deux mouvements explosifs en premier, quand tu es frais, puis du tirage et du gainage. Repos : 90 s.",
+ ex:[
+ {id:"c-pushpress",n:"Push press à la barre",dose:"3 × 5",sets:3,unit:"kg",q:"push press technique barre",
+  dep:"Barre sur l'avant des épaules, coudes légèrement devant, pieds largeur de bassin.",mov:"Petite flexion des genoux, puis extension sèche des jambes qui lance la barre. Les bras finissent le mouvement, tête sous la barre.",err:"Cambrer le dos en fin de poussée. Fessiers et abdos serrés en haut.",sens:"Les jambes qui donnent l'élan, puis épaules et triceps.",
+  props:[{t:"bar",at:"ha"}],
+  a:{head:[59,22],sh:[60,33],el:[66,45],ha:[66,31],hip:[58,62],k1:[65,84],a1:[60,106],t1:[70,108],k2:[63,84],a2:[58,106],t2:[68,108]},
+  b:{head:[58,17],sh:[60,28],el:[61,12],ha:[61,-4],hip:[60,58],k1:[61,82],a1:[60,106],t1:[70,108],k2:[59,82],a2:[58,106],t2:[68,108]}},
+ {id:"c-pompes",n:"Pompes explosives",dose:"3 × 5",sets:3,unit:"",q:"explosive push up technique",
+  dep:"Planche sur les mains, mains sous les épaules, corps en ligne.",mov:"Descends en 2 secondes, remonte le plus vite possible. Les mains peuvent décoller légèrement.",err:"Bassin qui s'affaisse ou fesses en l'air.",sens:"Pectoraux, triceps, abdos gainés.",
+  a:{head:[103,95],sh:[92,98],el:[80,90],ha:[92,106],hip:[62,98],k1:[44,100],a1:[22,102],t1:[20,108],k2:[44,100],a2:[22,102],t2:[20,108]},
+  b:{head:[102,78],sh:[92,84],el:[92,95],ha:[92,106],hip:[62,91],k1:[44,96],a1:[22,101],t1:[20,108],k2:[44,96],a2:[22,101],t2:[20,108]}},
+ {id:"c-tractions",n:"Tractions",dose:"3 × 5 à 8",sets:3,unit:"kg",q:"tractions pronation technique",
+  dep:"Suspendu à la barre, mains un peu plus larges que les épaules, épaules basses.",mov:"Tire les coudes vers les hanches jusqu'à passer le menton, redescends en 2 secondes, bras tendus en bas.",err:"Se balancer ou s'arrêter à mi-descente. Élastique d'assistance si moins de 5 reps propres.",sens:"Le dos sous les aisselles, pas seulement les biceps.",
+  props:[{t:"fixbar",x:60,y:0}],
+  a:{head:[55,22],sh:[60,32],el:[60,16],ha:[60,0],hip:[60,62],k1:[64,84],a1:[52,98],t1:[48,104],k2:[62,84],a2:[50,98],t2:[46,104]},
+  b:{head:[55,3],sh:[60,14],el:[68,22],ha:[60,0],hip:[60,44],k1:[64,66],a1:[52,80],t1:[48,86],k2:[62,66],a2:[50,80],t2:[46,86]}},
+ {id:"c-rowing",n:"Rowing buste penché",dose:"3 × 8",sets:3,unit:"kg",q:"rowing barre buste penché technique",
+  dep:"Buste penché à 45°, dos plat, genoux fléchis, barre à bout de bras.",mov:"Tire la barre vers le nombril, coudes le long du corps, pause 1 seconde, redescends.",err:"Redresser le buste à chaque rep pour tricher.",sens:"Le milieu du dos, entre les omoplates.",
+  props:[{t:"bar",at:"ha"}],
+  a:{head:[87,44],sh:[76,48],el:[76,63],ha:[76,78],hip:[48,62],k1:[58,84],a1:[60,106],t1:[70,108],k2:[56,84],a2:[58,106],t2:[68,108]},
+  b:{head:[87,44],sh:[76,48],el:[60,46],ha:[66,62],hip:[48,62],k1:[58,84],a1:[60,106],t1:[70,108],k2:[56,84],a2:[58,106],t2:[68,108]}},
+ {id:"c-deadbug",n:"Dead bug",dose:"3 × 8 par côté",sets:3,unit:"",q:"dead bug exercice technique",
+  dep:"Sur le dos, bras à la verticale, hanches et genoux à 90°, bas du dos plaqué au sol.",mov:"Tends lentement une jambe et le bras opposé vers le sol sans les poser, reviens, change de côté.",err:"Le bas du dos qui décolle. Si ça arrive, réduis l'amplitude.",sens:"Abdos profonds, sans tension dans les lombaires.",
+  a:{head:[24,97],sh:[34,102],el:[34,88],ha:[34,74],hip:[62,102],k1:[62,78],a1:[86,78],t1:[88,70],k2:[62,78],a2:[86,78],t2:[88,70]},
+  b:{head:[24,97],sh:[34,102],el:[22,90],ha:[10,86],hip:[62,102],k1:[84,98],a1:[106,98],t1:[110,92],k2:[62,78],a2:[86,78],t2:[88,70]}},
+ {id:"c-lat",n:"Planche latérale",dose:"3 × 30 s par côté",sets:3,unit:"s",noKg:true,q:"planche latérale technique",
+  dep:"Sur le côté, avant-bras au sol, coude sous l'épaule, pieds l'un sur l'autre.",mov:"Soulève le bassin jusqu'à former une ligne droite de la tête aux pieds, tiens.",err:"Bassin qui recule ou qui descend.",sens:"Le flanc du côté du sol, le fessier.",
+  a:{head:[22,76],sh:[30,84],el:[30,106],ha:[42,106],hip:[60,101],k1:[84,102],a1:[104,105],t1:[110,100],k2:[84,102],a2:[104,105],t2:[110,100]},
+  b:{head:[22,74],sh:[30,84],el:[30,106],ha:[42,106],hip:[62,89],k1:[84,96],a1:[104,104],t1:[110,99],k2:[84,96],a2:[104,104],t2:[110,99]}}
+ ]},
+V:{tab:"Vélo ICG",title:"Vélo indoor · ICG",intro:"<b>Saisie manuelle d'une sortie ICG.</b> Recopie les chiffres affichés par le vélo en fin de séance. Le résumé reprend le format de tes activités ICG existantes sur Strava.",ex:[]}
+};
+const FIELDS={
+ S:[["dur","Durée (min)","45"],["rpe","Effort /10","7"],["foot","Gêne pied /10","0"],["note","Note","facultatif","text"]],
+ V:[["dur","Durée (min)","60"],["dist","Distance (km)","30"],["hr","FC moyenne (bpm)","141"],["hrmax","FC max (bpm)","165"],["kcal","Calories","600"],["watts","Puissance moy. (W)","180"],["cad","Cadence moy. (rpm)","85"],["ftp","Zone ou couleur dominante","ex. jaune","text"],["rpe","Effort /10","6"],["foot","Gêne pied /10","0"],["note","Note","facultatif","text"]]
+};
+const KEY="renfo-running-v1";
+let S={phase:1,tab:"A",sets:{},last:{},meta:{}};
+function load(d){try{const s=d&&d.sets?d:JSON.parse(localStorage.getItem(KEY)||"null");if(s)S=Object.assign(S,s)}catch(e){}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+const $=id=>document.getElementById(id);
+const NS="http://www.w3.org/2000/svg";
+function el(n,a){const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);return e}
+const lerp=(a,b,t)=>a+(b-a)*t;
+let anims=[];
+
+function figure(ex,host){
+ const svg=el("svg",{viewBox:"6 -12 108 124",role:"img","aria-label":"Schéma animé : "+ex.n});
+ svg.appendChild(el("line",{x1:4,y1:108.5,x2:116,y2:108.5,stroke:"var(--line)","stroke-width":1.5}));
+ host.appendChild(svg);
+ if(ex.kind){const g=el("g",{});svg.appendChild(g);anims.push(t=>{g.innerHTML=FOOT[ex.kind](t)});return}
+ (ex.props||[]).forEach(p=>{
+  if(p.t==="box")svg.appendChild(el("rect",{x:p.x,y:p.y,width:p.w,height:p.h,rx:1.5,fill:"var(--line)"}));
+  if(p.t==="wall")svg.appendChild(el("rect",{x:p.x-6,y:-10,width:6,height:118.5,fill:"var(--line)"}));
+  if(p.t==="fixbar"){svg.appendChild(el("line",{x1:p.x-30,y1:p.y,x2:p.x+30,y2:p.y,stroke:"var(--muted)","stroke-width":2.5,"stroke-linecap":"round"}))}
+ });
+ const mk=(c,w)=>el("polyline",{fill:"none",stroke:c,"stroke-width":w||4,"stroke-linecap":"round","stroke-linejoin":"round"});
+ const leg2=mk("var(--muted)"),torso=mk("var(--ink)",4.5),leg1=mk("var(--ink)"),arm=mk("var(--accent)",3.5),head=el("circle",{r:6,fill:"var(--ink)"});
+ [leg2,torso,leg1,head,arm].forEach(n=>svg.appendChild(n));
+ const moving=(ex.props||[]).filter(p=>p.at).map(p=>{const n=p.t==="db"?el("rect",{width:12,height:7,rx:2,fill:"var(--warn)"}):el("circle",{r:6.5,fill:"var(--surface)",stroke:"var(--warn)","stroke-width":3});svg.appendChild(n);return[p,n]});
+ const pt=(k,t)=>[lerp(ex.a[k][0],ex.b[k][0],t),lerp(ex.a[k][1],ex.b[k][1],t)];
+ anims.push(t=>{
+  const P={};for(const k in ex.a)P[k]=pt(k,t);
+  const s=a=>a.map(k=>P[k].map(v=>v.toFixed(1)).join(",")).join(" ");
+  leg2.setAttribute("points",s(["hip","k2","a2","t2"]));leg1.setAttribute("points",s(["hip","k1","a1","t1"]));
+  torso.setAttribute("points",s(["sh","hip"]));arm.setAttribute("points",s(["sh","el","ha"]));
+  head.setAttribute("cx",P.head[0]);head.setAttribute("cy",P.head[1]);
+  moving.forEach(([p,n])=>{const x=P[p.at][0]+(p.dx||0),y=P[p.at][1]+(p.dy||0);if(p.t==="db"){n.setAttribute("x",x-6);n.setAttribute("y",y-3.5)}else{n.setAttribute("cx",x);n.setAttribute("cy",y)}});
+ });
+}
+const FOOT={
+ foot:t=>{const ay=lerp(101,89,t),bx=lerp(84,80,t);
+  return `<polygon points="34,-10 52,-10 52,62 ${bx},86 104,95 104,102 ${bx},102 58,${ay} 34,102 26,92" fill="none" stroke="var(--ink)" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M36 102 Q58 ${ay-3} ${bx} 102" fill="none" stroke="var(--accent)" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M${bx+6} 78 l-10 0 m4 -4 l-4 4 l4 4" fill="none" stroke="var(--warn)" stroke-width="2.5" stroke-linecap="round" opacity="${t.toFixed(2)}"/>`},
+ foottoe:t=>{const ty=lerp(82,97,t);
+  return `<polygon points="34,-10 52,-10 52,62 82,86 104,${ty-4} 106,${ty+2} 84,102 58,99 34,102 26,92" fill="none" stroke="var(--ink)" stroke-width="4" stroke-linejoin="round"/>
+  <line x1="105" y1="${ty}" x2="112" y2="30" stroke="var(--warn)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M96 ${ty-14} l0 10 m-4 -4 l4 4 l4 -4" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round"/>`},
+ foottop:t=>{const r=lerp(18,-22,t);
+  return `<line x1="112" y1="30" x2="${(60+Math.sin(-r*Math.PI/180)*-62+ (r>0?4:0)).toFixed(1)}" y2="${(98-Math.cos(r*Math.PI/180)*62).toFixed(1)}" stroke="var(--warn)" stroke-width="3" stroke-linecap="round"/>
+  <g transform="rotate(${r.toFixed(1)} 60 98)"><path d="M60 104 C46 104 46 84 48 64 C50 44 50 30 58 28 C70 26 76 40 74 62 C73 84 74 104 60 104Z" fill="none" stroke="var(--ink)" stroke-width="4" stroke-linejoin="round"/><line x1="52" y1="44" x2="72" y2="44" stroke="var(--accent)" stroke-width="3.5" stroke-linecap="round"/></g>
+  <text x="6" y="6" font-size="9" fill="var(--muted)" font-family="sans-serif">vue du dessus</text>`}
+};
+const reduce=matchMedia("(prefers-reduced-motion:reduce)").matches;
+function tick(now){const ph=(now/2600)%1;let t=ph<.5?ph*2:2-ph*2;t=Math.min(1,Math.max(0,(t-.12)/.76));t=t*t*(3-2*t);anims.forEach(f=>f(t));if(!reduce)requestAnimationFrame(tick)}
+
+function render(){
+ const tabs=$("tabs");tabs.innerHTML="";
+ Object.keys(DATA).forEach(k=>{const b=document.createElement("button");b.type="button";b.id="tab-"+k;b.setAttribute("role","tab");b.setAttribute("aria-selected",S.tab===k);b.textContent=DATA[k].tab;b.onclick=()=>{S.tab=k;save();render()};tabs.appendChild(b)});
+ document.querySelectorAll("[data-phase]").forEach(b=>b.setAttribute("aria-pressed",String(S.phase)==b.dataset.phase));
+ const D=DATA[S.tab];$("intro").innerHTML=D.intro;
+ const cards=$("cards");cards.innerHTML="";anims=[];
+ D.ex.filter(x=>!x.phase||x.phase<=S.phase).forEach(ex=>{
+  const c=document.createElement("article");c.className="card";
+  const f=document.createElement("div");f.className="fig";c.appendChild(f);
+  const body=document.createElement("div");
+  body.innerHTML=`<h3>${ex.n}</h3><span class="dose">${ex.dose}</span>${ex.phase===2?'<span class="tag">Phase 2</span>':''}${ex.tag?`<span class="tag">${ex.tag}</span>`:''}
+  <dl><dt>Départ</dt><dd>${ex.dep}</dd><dt>Mouvement</dt><dd>${ex.mov}</dd><dt>Erreur fréquente</dt><dd class="err">${ex.err}</dd><dt>Tu dois sentir</dt><dd>${ex.sens}</dd></dl>`;
+  const sets=document.createElement("div");sets.className="sets";
+  const cur=S.sets[ex.id]||[],last=S.last[ex.id]||[];
+  for(let i=0;i<ex.sets;i++){
+   const d=document.createElement("div");d.className="set";
+   const v=cur[i]||{},l=last[i]||{};
+   d.innerHTML=`<b>${i+1}</b><input id="${ex.id}-r${i}" inputmode="decimal" aria-label="${ex.n}, série ${i+1}, ${ex.noKg?'secondes':'reps'}" placeholder="${l.r||''}" value="${v.r||''}"><span>${ex.noKg?'s':'reps'}</span>`+(ex.unit==="kg"?`<input id="${ex.id}-k${i}" inputmode="decimal" aria-label="${ex.n}, série ${i+1}, charge en kg" placeholder="${l.k||''}" value="${v.k||''}"><span>kg</span>`:"");
+   sets.appendChild(d);
+  }
+  const a=document.createElement("a");a.className="demo";a.href="https://www.youtube.com/results?search_query="+encodeURIComponent(ex.q);a.target="_blank";a.rel="noopener";a.textContent="Voir une démo vidéo";
+  sets.appendChild(a);body.appendChild(sets);c.appendChild(body);cards.appendChild(c);
+  figure(ex,f);
+ });
+ const F=$("fields");F.innerHTML="";
+ const m=S.meta[S.tab]||{};
+ FIELDS[S.tab==="V"?"V":"S"].forEach(([k,lab,ph,type])=>{const l=document.createElement("label");l.innerHTML=`${lab}<input id="m-${k}" ${type?'type="text"':'inputmode="decimal"'} placeholder="${ph}" value="${(m[k]||"").replace(/"/g,"&quot;")}">`;F.appendChild(l)});
+ summary();
+ if(reduce)tick(1300);
+}
+function collect(){
+ const D=DATA[S.tab];
+ D.ex.forEach(ex=>{const arr=[];for(let i=0;i<ex.sets;i++){const r=$(ex.id+"-r"+i),k=$(ex.id+"-k"+i);if(!r)return;arr.push({r:r.value.trim(),k:k?k.value.trim():""})}if(arr.length)S.sets[ex.id]=arr});
+ const m={};document.querySelectorAll("#fields input").forEach(i=>m[i.id.slice(2)]=i.value.trim());S.meta[S.tab]=m;
+}
+function summary(){
+ const D=DATA[S.tab],m=S.meta[S.tab]||{},L=[];
+ if(S.tab==="V"){
+  L.push("Vélo indoor – ICG");
+  const p=[];if(m.hr)p.push("FC moy "+m.hr+" bpm");if(m.hrmax)p.push("FC max "+m.hrmax+" bpm");if(m.kcal)p.push(m.kcal+" kcal");if(m.watts)p.push(m.watts+" W moy");if(m.cad)p.push(m.cad+" rpm");if(m.ftp)p.push("zone "+m.ftp);p.push("ICG Training");
+  L.push(p.join(" · "));
+  const q=[];if(m.dur)q.push("Durée "+m.dur+" min");if(m.dist)q.push("Distance "+m.dist+" km");if(q.length)L.push(q.join(" · "));
+ }else{
+  L.push("Renfo running · "+D.title.split(" · ")[1]+" (phase "+S.phase+")");
+  D.ex.forEach(ex=>{const arr=(S.sets[ex.id]||[]).filter(s=>s.r);if(!arr.length)return;L.push(ex.n+" : "+arr.map(s=>s.r+(ex.noKg?" s":"")+(s.k?" × "+s.k+" kg":"")).join(", "))});
+  if(m.dur)L.push("Durée "+m.dur+" min");
+ }
+ const e=[];if(m.rpe)e.push("Effort "+m.rpe+"/10");if(m.foot!==undefined&&m.foot!=="")e.push("Gêne pied "+m.foot+"/10");if(e.length)L.push(e.join(" · "));
+ if(m.note)L.push(m.note);
+ $("summary").value=L.join("\n");
+ $("alert").classList.toggle("on",parseFloat(m.foot)>=3);
+}
+const KKEY="renfo-admin-key";
+try{$("admin-key").value=localStorage.getItem(KKEY)||""}catch(e){}
+document.addEventListener("input",e=>{if(e.target.id==="summary")return;if(e.target.id==="admin-key"){try{localStorage.setItem(KKEY,e.target.value.trim())}catch(x){}return}collect();save();summary()});
+const state=(t,c)=>{const n=$("strava-state");n.textContent=t;n.style.color=c||""};
+fetch("/api/strava-log/").then(r=>r.json()).then(j=>{if(!j.configured)state("Strava n'est pas configuré côté serveur.","var(--crit)");else if(!j.write)state("Strava est relié en lecture seule. Ouvre /api/strava-auth/ une fois pour autoriser l'écriture.","var(--warn)");else state("Strava est relié en écriture.")}).catch(()=>state("Liaison Strava non vérifiée (hors ligne ?)."));
+const pad=n=>String(n).padStart(2,"0");
+$("send").onclick=async()=>{
+ collect();summary();
+ const m=S.meta[S.tab]||{},dur=parseFloat(String(m.dur||"").replace(",","."));
+ const key=$("admin-key").value.trim(),lines=$("summary").value.split("\n");
+ if(!key)return state("Renseigne la clé admin avant d'envoyer.","var(--crit)");
+ if(!(dur>=1))return state("Renseigne la durée en minutes avant d'envoyer.","var(--crit)");
+ if(lines.length<2)return state("Rien à envoyer : saisis au moins une série ou une donnée.","var(--crit)");
+ const d=new Date(Date.now()-dur*60000),start=`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+ const body={name:lines[0],description:lines.slice(1).join("\n"),sport_type:S.tab==="V"?"Ride":"WeightTraining",start_date_local:start,elapsed_time:Math.round(dur*60)};
+ if(S.tab==="V"){body.trainer=true;const km=parseFloat(String(m.dist||"").replace(",","."));if(km>0)body.distance=km*1000}
+ const b=$("send");b.disabled=true;state("Envoi en cours…");
+ try{const r=await fetch("/api/strava-log/",{method:"POST",headers:{"Content-Type":"application/json","x-admin-key":key},body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));
+  if(r.ok&&j.url){const n=$("strava-state");n.style.color="var(--good)";n.innerHTML='Activité créée sur Strava : <a href="'+j.url+'" target="_blank" rel="noopener" style="color:inherit">ouvrir</a>. Clique « Nouvelle séance » pour repartir de zéro.'}
+  else{state(r.status===401?"Clé admin refusée.":(j.message||"Envoi refusé ("+r.status+")."),"var(--crit)");b.disabled=false}
+ }catch(e){state("Envoi impossible : pas de réseau.","var(--crit)");b.disabled=false}
+};
+document.querySelectorAll("[data-phase]").forEach(b=>b.onclick=()=>{S.phase=+b.dataset.phase;save();render()});
+$("copy").onclick=async()=>{const t=$("summary");try{await navigator.clipboard.writeText(t.value);$("copied").textContent="Copié."}catch(e){t.focus();t.select();$("copied").textContent="Sélectionné : copie avec Ctrl ou Cmd + C."}};
+$("reset").onclick=()=>{$("send").disabled=false;DATA[S.tab].ex.forEach(ex=>{const a=S.sets[ex.id];if(a&&a.some(s=>s.r||s.k))S.last[ex.id]=a;delete S.sets[ex.id]});delete S.meta[S.tab];save();render();$("copied").textContent=""};
+function start(d){load(d);if(!DATA[S.tab])S.tab="A";render();if(!reduce)requestAnimationFrame(tick)}
+start();
+</script>
+</body>
+</html>
