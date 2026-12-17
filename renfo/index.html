@@ -117,7 +117,6 @@ dd.err{color:#ef8a8a}
     <button type="button" class="btn ghost" id="reset">Nouvelle séance</button>
     <span id="copied" role="status"></span>
   </div>
-  <div class="fields"><label>Clé admin : celle qui ouvre Cockpit Royalties et Cockpit Streams (reprise automatiquement si déjà saisie sur cet appareil)<input id="admin-key" type="password" autocomplete="off" placeholder="clé des cockpits"></label></div>
   <p class="note" id="strava-state">Vérification de la liaison Strava…</p>
   <p class="note">« Nouvelle séance » vide les cases et garde tes derniers chiffres en gris comme repère. « Envoyer sur Strava » crée une activité manuelle : la première ligne du résumé devient le titre, le reste la description. L'heure de début est calculée à partir de la durée.</p>
 </section>
@@ -350,26 +349,23 @@ function summary(){
  $("summary").value=L.join("\n");
  $("alert").classList.toggle("on",parseFloat(m.foot)>=3);
 }
-const KKEY="renfo-admin-key";
-try{$("admin-key").value=localStorage.getItem(KKEY)||localStorage.getItem("era_royalties_key")||""}catch(e){}
-document.addEventListener("input",e=>{if(e.target.id==="summary")return;if(e.target.id==="admin-key"){try{localStorage.setItem(KKEY,e.target.value.trim())}catch(x){}return}collect();save();summary()});
+document.addEventListener("input",e=>{if(e.target.id==="summary")return;collect();save();summary()});
 const state=(t,c)=>{const n=$("strava-state");n.textContent=t;n.style.color=c||""};
 fetch("/api/strava-log/").then(r=>r.json()).then(j=>{if(!j.configured)state("Strava n'est pas configuré côté serveur.","var(--crit)");else if(!j.write)state("Strava est relié en lecture seule. Ouvre /api/strava-auth/ une fois pour autoriser l'écriture.","var(--warn)");else state("Strava est relié en écriture.")}).catch(()=>state("Liaison Strava non vérifiée (hors ligne ?)."));
 const pad=n=>String(n).padStart(2,"0");
 $("send").onclick=async()=>{
  collect();summary();
  const m=S.meta[S.tab]||{},dur=parseFloat(String(m.dur||"").replace(",","."));
- const key=$("admin-key").value.trim(),lines=$("summary").value.split("\n");
- if(!key)return state("Renseigne la clé admin avant d'envoyer.","var(--crit)");
+ const lines=$("summary").value.split("\n");
  if(!(dur>=1))return state("Renseigne la durée en minutes avant d'envoyer.","var(--crit)");
  if(lines.length<2)return state("Rien à envoyer : saisis au moins une série ou une donnée.","var(--crit)");
  const d=new Date(Date.now()-dur*60000),start=`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
  const body={name:lines[0],description:lines.slice(1).join("\n"),sport_type:S.tab==="V"?"Ride":"WeightTraining",start_date_local:start,elapsed_time:Math.round(dur*60)};
  if(S.tab==="V"){body.trainer=true;const km=parseFloat(String(m.dist||"").replace(",","."));if(km>0)body.distance=km*1000}
  const b=$("send");b.disabled=true;state("Envoi en cours…");
- try{const r=await fetch("/api/strava-log/",{method:"POST",headers:{"Content-Type":"application/json","x-admin-key":key},body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));
+ try{const r=await fetch("/api/strava-log/",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));
   if(r.ok&&j.url){const n=$("strava-state");n.style.color="var(--good)";n.innerHTML='Activité créée sur Strava : <a href="'+j.url+'" target="_blank" rel="noopener" style="color:inherit">ouvrir</a>. Clique « Nouvelle séance » pour repartir de zéro.'}
-  else{state(r.status===401?"Clé admin refusée.":(j.message||"Envoi refusé ("+r.status+")."),"var(--crit)");b.disabled=false}
+  else{state(j.message||"Envoi refusé ("+r.status+").","var(--crit)");b.disabled=false}
  }catch(e){state("Envoi impossible : pas de réseau.","var(--crit)");b.disabled=false}
 };
 document.querySelectorAll("[data-phase]").forEach(b=>b.onclick=()=>{S.phase=+b.dataset.phase;save();render()});
