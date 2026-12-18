@@ -33,6 +33,11 @@ const F = {
     project: 'fldBztldhipxySrdN', usage: 'fldgMHZdqxzrpdjAR', streams: 'fldpr7pV8lKnAK1NA',
     ugc: 'fld79S7rDUqwojV03', gross: 'fldETeVjw0eMKy9Ca', source: 'fldUb9rmvAYcoo5ZP',
     revenue: 'fldkhWoChGw3P6Sd0', payment: 'fldR56pMRu717n7bh', period: 'fldNwfijxiLgXA8xs',
+    // Streams per DSP (« Streams · … » columns): they add up to Streams on every line broken down.
+    dsp: {
+      spotify: 'fldih9SC4AYdajtLy', apple: 'fldCitnv7nFooWFBV', deezer: 'fldfk15Hy8e0XBc51',
+      amazon: 'fldrzirkLTMNGXNTt', youtube: 'fldUfs5opwftqzIl9', other: 'fldqcgCyS5IwbqDiO',
+    },
   },
   e: {
     name: 'fldfAjZX4kEJdCXtP', amount: 'fldegUFqJdKso0OuY', date: 'fldoLBEcCKTn3kQrR',
@@ -123,7 +128,7 @@ async function listAll(token, table, fields) {
 export async function fetchRaw(token) {
   const [projects, lines, expenses, splits, payees, periods] = await Promise.all([
     listAll(token, T.projects, Object.values(F.p)),
-    listAll(token, T.lines, Object.values(F.l)),
+    listAll(token, T.lines, Object.values(F.l).flatMap((v) => (typeof v === 'string' ? [v] : Object.values(v)))),
     listAll(token, T.expenses, Object.values(F.e)),
     listAll(token, T.splits, Object.values(F.s)),
     listAll(token, T.payees, Object.values(F.y)),
@@ -191,7 +196,18 @@ function monthRange(a, b) {
 }
 
 const isAda = (src) => !!src && src.startsWith('Warner');
-const ZERO = () => ({ gross: 0, revenue: 0, dues: 0, streams: 0, ugc: 0, marketing: 0, artist: 0, other: 0 });
+// youtube = YouTube Premium / Music subscription streams (counted as streams since 18/12/2026).
+export const DSPS = ['spotify', 'apple', 'deezer', 'amazon', 'youtube', 'other'];
+const ZERO_DSP = () => Object.fromEntries(DSPS.map((k) => [k, 0]));
+const ZERO = () => ({ gross: 0, revenue: 0, dues: 0, streams: 0, ugc: 0, marketing: 0, artist: 0, other: 0, dsp: ZERO_DSP() });
+
+function dspOf(b) {
+  const d = {};
+  let sum = 0;
+  for (const k of DSPS) { d[k] = Math.round(b.dsp[k]); sum += d[k]; }
+  d.rest = Math.max(0, Math.round(b.streams) - sum);
+  return d;
+}
 
 // opts.now: 'YYYY-MM' to pin the current month (tests). Defaults to Europe/Paris today.
 export function buildModel(raw, opts = {}) {
@@ -263,6 +279,7 @@ export function buildModel(raw, opts = {}) {
     b.revenue += rev;
     b.streams += num(f[F.l.streams]);
     b.ugc += num(f[F.l.ugc]);
+    for (const k of DSPS) b.dsp[k] += num(f[F.l.dsp[k]]);
     // Royalties owed to the artist side on this line if the project is recouped
     // (skill era-monthly-royalties 5.0): Wiseband rows split at source are already net.
     if (p.buyout) b.dues += 0;
@@ -348,6 +365,8 @@ export function buildModel(raw, opts = {}) {
       });
       return {
         m, gross: r2(b.gross), streams: Math.round(b.streams), ugc: Math.round(b.ugc),
+        // Streams per DSP; « rest » = streams of lines not broken down yet (never negative).
+        dsp: dspOf(b),
         marketing: r2(b.marketing), artist: r2(b.artist), cumGross: r2(cg), cumMarketing: r2(cm),
         recovered: r2(Math.min(cg, cm)), state: stateOf(m),
       };
@@ -550,7 +569,7 @@ export function artistView(model, id) {
     artistShare: p.labelCut == null ? null : 1 - p.labelCut,
     splits: p.splits.map((s) => ({ payee: s.payee, share: s.share })),
     series: p.series.map((s) => ({
-      m: s.m, gross: s.gross, streams: s.streams, marketing: s.marketing, cumGross: s.cumGross, cumMarketing: s.cumMarketing, state: s.state,
+      m: s.m, gross: s.gross, streams: s.streams, dsp: s.dsp, marketing: s.marketing, cumGross: s.cumGross, cumMarketing: s.cumMarketing, state: s.state,
     })),
   };
 }

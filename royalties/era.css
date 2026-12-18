@@ -97,3 +97,8 @@ body.printing .wrap{max-width:688px;padding-left:0;padding-right:0}
   .tile,.panel{break-inside:avoid}
   .chart svg{max-width:100%;height:auto}
 }
+
+/* streams by platform: swatch in the table, total row in the tooltip */
+.tbl.dsp{margin-top:var(--space-3)}
+.tbl.dsp .sw{margin-right:8px;vertical-align:-1px}
+.tip-total{margin-top:4px;border-top:1px solid rgba(225,225,225,.25);padding-top:4px}

@@ -154,15 +154,18 @@
 
   // ---------- grouped bars per month ----------
   // o: { months, series:[{name,color,values}], yFmt, xFmt, h, shadeFrom, shadeLabel,
-  //      onPick(i) (click a month), picked (index of the month kept highlighted) }
+  //      onPick(i) (click a month), picked (index of the month kept highlighted),
+  //      stack: true = one stacked bar per month (series order = bottom to top), totalLabel }
   function bars(el, o) {
     const draw = () => {
-      const n = o.months.length, k = o.series.length;
-      const vals = o.series.flatMap((s) => s.values);
+      const n = o.months.length, k = o.stack ? 1 : o.series.length;
+      // Stacked: one bar per month, series piled from the baseline (positive values only).
+      const totals = o.stack ? o.months.map((_, i) => o.series.reduce((a, s) => a + Math.max(0, s.values[i] || 0), 0)) : null;
+      const vals = o.stack ? totals : o.series.flatMap((s) => s.values);
       const sc = niceScale(Math.max(0, ...vals), Math.min(0, ...vals));
       const f = frame(el, o, sc);
       const band = f.iw / n;
-      const bw = Math.max(2, Math.min(14, (band * 0.72 - (k - 1) * 2) / k));
+      const bw = Math.max(2, Math.min(o.stack ? 22 : 14, (band * 0.72 - (k - 1) * 2) / k));
       const groupW = k * bw + (k - 1) * 2;
       const xAt = (i) => f.m.l + band * i + band / 2;
       shade(f, o.months, o.shadeFrom, band, xAt, o.shadeLabel);
@@ -171,7 +174,25 @@
         svg('rect', { x: xAt(o.picked) - groupW / 2, y: f.m.t + f.ih + 3, width: groupW, height: 2, rx: 1, fill: C.ink2 }, f.s);
       }
       const base = f.y(0);
-      o.series.forEach((s, j) => {
+      if (o.stack) {
+        // 2px surface gap between segments; only the top segment gets the rounded data end.
+        o.months.forEach((_, i) => {
+          const x = xAt(i) - bw / 2;
+          const live = o.series.filter((s) => s.values[i] > 0);
+          let acc = 0;
+          live.forEach((s, q) => {
+            const y0 = f.y(acc); acc += s.values[i]; const y1 = f.y(acc);
+            const top = q === live.length - 1;
+            const gap = top ? 0 : Math.min(2, Math.max(0, (y0 - y1) - 1));
+            const h = y0 - y1 - gap;
+            if (h <= 0.2) return;
+            const yt = y1 + gap, r = top ? Math.min(4, bw / 2, h) : 0;
+            const d = `M${x},${y0}V${yt + r}Q${x},${yt} ${x + r},${yt}H${x + bw - r}Q${x + bw},${yt} ${x + bw},${yt + r}V${y0}Z`;
+            svg('path', { d, fill: s.color }, f.s);
+          });
+        });
+      }
+      if (!o.stack) o.series.forEach((s, j) => {
         s.values.forEach((v, i) => {
           if (!v) return;
           const x = xAt(i) - groupW / 2 + j * (bw + 2);
@@ -199,11 +220,17 @@
         hl.setAttribute('x', f.m.l + band * i); hl.setAttribute('opacity', 0.04);
         const partial = o.note ? o.note(i) : o.shadeFrom && o.months[i] > o.shadeFrom ? `<div class="tip-note">${esc(o.shadeLabel || 'partiel')}</div>` : '';
         const hint = o.onPick && o.hint ? `<div class="tip-note">${esc(o.hint)}</div>` : '';
-        tipShow(`<div class="tip-h">${esc(o.tipFmt ? o.tipFmt(o.months[i]) : o.months[i])}</div>${o.series.map((s) => tipRow(s.color, s.name, o.yTip ? o.yTip(s.values[i]) : o.yFmt(s.values[i]))).join('')}${o.extra ? o.extra(i) : ''}${partial}${hint}`, ev.clientX, ev.clientY);
+        const fmtV = (v) => (o.yTip ? o.yTip(v) : o.yFmt(v));
+        // Stacked: rows in the visual order (top segment first), empty segments left out, total last.
+        const rows = o.stack
+          ? [...o.series].reverse().filter((s) => s.values[i] > 0).map((s) => tipRow(s.color, s.name, fmtV(s.values[i]) + (totals[i] > 0 ? ` · ${s.values[i] / totals[i] < 0.01 ? '<1' : Math.round((s.values[i] / totals[i]) * 100)}%` : ''))).join('')
+            + `<div class="tip-row tip-total"><span class="tip-name">${esc(o.totalLabel || 'Total')}</span><span class="tip-val">${esc(fmtV(totals[i]))}</span></div>`
+          : o.series.map((s) => tipRow(s.color, s.name, fmtV(s.values[i]))).join('');
+        tipShow(`<div class="tip-h">${esc(o.tipFmt ? o.tipFmt(o.months[i]) : o.months[i])}</div>${rows}${o.extra ? o.extra(i) : ''}${partial}${hint}`, ev.clientX, ev.clientY);
       });
       hit.addEventListener('pointerleave', () => { hl.setAttribute('opacity', 0); tipHide(); });
       if (o.onPick) hit.addEventListener('click', (ev) => { tipHide(); o.onPick(at(ev)); });
-      el.innerHTML = (k > 1 ? legend(o.series) : '');
+      el.innerHTML = (o.series.length > 1 ? legend(o.series) : '');
       el.appendChild(f.s);
     };
     mount(el, draw);

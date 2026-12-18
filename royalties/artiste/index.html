@@ -21,6 +21,18 @@
   // Charts in the ERA light theme: monochrome, revenue in ink, spend in grey (design system).
   Object.assign(V.C, { ink: '#000000', ink2: '#000000', muted: '#5c5c5c', grid: 'rgba(0,0,0,0.12)', axis: 'rgba(0,0,0,0.4)', surface: '#ebebeb' });
   const INK = '#000000', SPEND = '#7a7a7a';
+  // Streams per platform: soft categorical palette (Antoine, 18/12/2026), fixed order = stack order,
+  // validated on the panel surface (dataviz validator: lightness, chroma, CVD and normal-vision pass;
+  // contrast is relieved by the legend and the table under the chart). Grey = not broken down yet.
+  const DSP = [
+    { k: 'spotify', name: 'Spotify', color: '#84c992' },
+    { k: 'apple', name: 'Apple Music', color: '#c17083' },
+    { k: 'deezer', name: 'Deezer', color: '#afacf6' },
+    { k: 'amazon', name: 'Amazon Music', color: '#b1823b' },
+    { k: 'youtube', name: 'YouTube Premium', color: '#f29b94' },
+    { k: 'other', name: 'Other platforms', color: '#6ec1ef' },
+    { k: 'rest', name: 'Not split by platform', color: '#b4b4b4' },
+  ];
 
   // English formats (the statement is 100 % English)
   const nf0 = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
@@ -101,8 +113,9 @@
       </section>
 
       <section class="panel">
-        <div class="panel-t">Streams per month</div>
+        <div class="panel-t">Streams per month, by platform</div>
         <div class="chart" id="c-streams"></div>
+        ${platforms(S)}
       </section>
 
       ${share(d)}
@@ -134,10 +147,26 @@
           { name: 'Marketing investment', color: SPEND, values: S.map((s) => s.marketing) },
         ],
     });
+    // One stacked bar per month; a platform with no stream on the title stays out of the legend.
+    const dspSeries = DSP.map((p) => ({ name: p.name, color: p.color, values: S.map((s) => (s.dsp ? s.dsp[p.k] || 0 : p.k === 'rest' ? s.streams : 0)) }))
+      .filter((x) => x.values.some((v) => v > 0));
     V.bars(document.getElementById('c-streams'), {
-      ...common, h: 200, yFmt: intC, yTip: int, label: 'Streams per month',
-      series: [{ name: 'Streams', color: INK, values: S.map((s) => s.streams) }],
+      ...common, h: 220, yFmt: intC, yTip: int, label: 'Streams per month, by platform', stack: true, totalLabel: 'All platforms',
+      series: dspSeries.length ? dspSeries : [{ name: 'Streams', color: INK, values: S.map((s) => s.streams) }],
     });
+  }
+
+  // Table under the chart: total and share per platform (the figures behind the colours).
+  function platforms(S) {
+    const rows = DSP.map((p) => ({ ...p, v: S.reduce((a, s) => a + (s.dsp ? s.dsp[p.k] || 0 : p.k === 'rest' ? s.streams : 0), 0) })).filter((r) => r.v > 0);
+    const total = rows.reduce((a, r) => a + r.v, 0);
+    if (!total || (rows.length === 1 && rows[0].k === 'rest')) return '';
+    const p1 = (v) => (v / total >= 0.001 ? `${Math.round((v / total) * 1000) / 10}%` : '<0.1%');
+    const rest = rows.find((r) => r.k === 'rest');
+    return `<table class="tbl dsp"><thead><tr><th>Platform</th><th class="n">Streams</th><th class="n">Share</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td><span class="sw sq" style="background:${r.color}"></span>${esc(r.name)}</td><td class="n">${int(r.v)}</td><td class="n">${p1(r.v)}</td></tr>`).join('')}
+    </tbody></table>
+    <p class="panel-d">Audio streams, YouTube Premium included. Video and UGC views (TikTok, Instagram, Facebook, free YouTube) are not counted here.${rest ? ' Grey months are not split by platform yet.' : ''}</p>`;
   }
 
   function share(d) {
